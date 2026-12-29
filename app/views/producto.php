@@ -19,7 +19,7 @@
     </div>
     <label class="check"><input type="checkbox" name="es_kit" id="es-kit-nuevo" <?= isset($v['es_kit']) ? 'checked' : '' ?>> Es un kit: se vende junto y al sacarlo se descuenta cada pieza</label>
     <p class="ayuda" id="kit-ayuda" hidden>Un kit no tiene stock propio: el stock inicial no aplica. Después de crearlo agrega sus piezas.</p>
-    <script>
+    <script nonce="<?= nonce() ?>">
     (function () {
       var k = document.getElementById('es-kit-nuevo'), s = document.querySelector('[name=stock_inicial]');
       function act() { s.disabled = k.checked; if (k.checked) s.value = 0; document.getElementById('kit-ayuda').hidden = !k.checked; }
@@ -166,6 +166,7 @@ $tono = $st <= 0 ? 'rojo' : ((int)$p['stock_min'] > 0 && $st <= (int)$p['stock_m
 </section>
 <?php endif; ?>
 
+<?php if ($movs !== null): ?>
 <section class="tarjeta">
   <h2>Últimos movimientos</h2>
   <div class="tabla-scroll">
@@ -188,6 +189,7 @@ $tono = $st <= 0 ? 'rojo' : ((int)$p['stock_min'] > 0 && $st <= (int)$p['stock_m
   </table>
   </div>
 </section>
+<?php endif; ?>
 
 <?php if ($editar && $p['activo']): ?>
 <section class="tarjeta zona-baja">

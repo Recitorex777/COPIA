@@ -144,19 +144,21 @@ function deshacer_movimiento(int $mov_id, array $usuario): array
     $m = fila('SELECT * FROM movimientos WHERE id = ?', [$mov_id]);
     if (!$m) throw new RuntimeException('Movimiento no encontrado.');
     if ($m['revierte_id']) throw new RuntimeException('Ese movimiento ya es una reversa.');
-    if (valor('SELECT id FROM movimientos WHERE revierte_id = ?', [$mov_id])) throw new RuntimeException('Ese movimiento ya se deshizo.');
     $minutos = (time() - strtotime($m['creado'])) / 60;
     if ($usuario['rol'] !== 'admin' && ($minutos > 15 || (int)$m['usuario_id'] !== (int)$usuario['id'])) {
         throw new RuntimeException('Solo puedes deshacer tus propios movimientos de los últimos 15 minutos. Pide ayuda a un administrador.');
     }
-    // Después de un conteo el stock ya es el real: deshacer algo anterior lo descuadraría.
-    if (valor("SELECT id FROM movimientos WHERE producto_id = ? AND tipo = 'ajuste' AND id > ? AND revierte_id IS NULL LIMIT 1", [$m['producto_id'], $mov_id])) {
-        throw new RuntimeException('Este producto se contó después de ese movimiento, así que su stock ya es el real. Si hace falta, haz un nuevo conteo.');
-    }
     $pdo = db();
     $pdo->beginTransaction();
     try {
+        // Primero se bloquea el producto y después se revisa: si dos personas deshacen lo mismo
+        // a la vez, la segunda espera aquí y ya ve la reversa de la primera.
         $actual = (int)valor('SELECT stock FROM productos WHERE id = ? FOR UPDATE', [$m['producto_id']]);
+        if (valor('SELECT id FROM movimientos WHERE revierte_id = ?', [$mov_id])) throw new RuntimeException('Ese movimiento ya se deshizo.');
+        // Después de un conteo el stock ya es el real: deshacer algo anterior lo descuadraría.
+        if (valor("SELECT id FROM movimientos WHERE producto_id = ? AND tipo = 'ajuste' AND id > ? AND revierte_id IS NULL LIMIT 1", [$m['producto_id'], $mov_id])) {
+            throw new RuntimeException('Este producto se contó después de ese movimiento, así que su stock ya es el real. Si hace falta, haz un nuevo conteo.');
+        }
         $delta = -(int)$m['cantidad'];
         $nuevo = $actual + $delta;
         q('UPDATE productos SET stock = ? WHERE id = ?', [$nuevo, $m['producto_id']]);

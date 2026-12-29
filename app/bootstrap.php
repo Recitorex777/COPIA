@@ -21,6 +21,8 @@ if (!empty($CONFIG['depurar'])) {
 require APP_DIR . '/db.php';
 require APP_DIR . '/permisos.php';
 require APP_DIR . '/helpers.php';
+require APP_DIR . '/bitacora.php';
+require APP_DIR . '/acceso.php';
 require APP_DIR . '/inventario.php';
 require APP_DIR . '/alertas.php';
 

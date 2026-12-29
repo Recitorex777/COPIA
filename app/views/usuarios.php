@@ -21,7 +21,7 @@
     <li><strong>Administrador:</strong> todo, incluso importar, usuarios y deshacer cualquier movimiento.</li>
     <li><strong>Compras:</strong> ver inventario, entradas, verificar, crear y editar productos, alertas y mínimos sugeridos.</li>
     <li><strong>Bodega:</strong> entradas, salidas, devoluciones, conteos, verificar, ver alertas y deshacer lo suyo de los últimos 15 minutos.</li>
-    <li><strong>Paquetería:</strong> salidas, verificar y deshacer lo suyo de los últimos 15 minutos.</li>
+    <li><strong>Paquetería:</strong> ver productos y stock, salidas, verificar y deshacer lo suyo de los últimos 15 minutos. No exporta ni ve movimientos.</li>
   </ul>
 </section>
 <section class="tarjeta">

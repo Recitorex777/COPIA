@@ -22,7 +22,7 @@
   <input type="hidden" name="codigo" value="<?= e($codigo) ?>">
   Etiquetas de 50 × 25 mm · Cantidad: <input type="number" name="n" min="1" max="200" value="<?= (int)$cantidad ?>">
   <button>Actualizar</button>
-  <button type="button" onclick="window.print()">Imprimir</button>
+  <button type="button" id="imprimir">Imprimir</button>
 </form>
 <?php for ($i = 0; $i < $cantidad; $i++): ?>
   <div class="etiqueta">
@@ -31,7 +31,8 @@
   </div>
 <?php endfor; ?>
 <script src="assets/vendor/JsBarcode.all.min.js"></script>
-<script>
+<script nonce="<?= nonce() ?>">
+  document.getElementById('imprimir').addEventListener('click', function () { window.print(); });
   document.querySelectorAll('svg.barcode').forEach(function (el) {
     var c = el.getAttribute('data-codigo');
     var fmt = /^\d{12}$/.test(c) ? 'UPC' : (/^\d{13}$/.test(c) ? 'EAN13' : 'CODE128');

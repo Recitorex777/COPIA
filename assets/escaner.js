@@ -24,9 +24,17 @@
 
   /* ---------- Sonidos ---------- */
   var ctx = null;
-  function beep(ok) {
+  // Safari solo deja sonar si el audio se activó con un toque; también lo pausa al bloquear el teléfono.
+  function activarSonido() {
     try {
       ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state !== 'running') ctx.resume().catch(function () {});
+    } catch (e) {}
+  }
+  ['touchend', 'click', 'keydown'].forEach(function (ev) { document.addEventListener(ev, activarSonido, { passive: true }); });
+  function beep(ok) {
+    try {
+      activarSonido();
       var o = ctx.createOscillator(), g = ctx.createGain();
       o.type = ok ? 'sine' : 'square';
       o.frequency.value = ok ? 1250 : 220;
@@ -46,10 +54,17 @@
     res.innerHTML = '<span class="res-insignia">' + (icono || '') + '</span>' +
       '<div class="res-titulo">' + titulo + '</div><div class="res-cuerpo">' + (cuerpo || '') + '</div>';
     res.hidden = false;
+    if (camaraAbierta()) avisoCamara(clase, res.querySelector('.res-titulo').textContent);
     // Reinicia la animación de entrada en cada resultado
     res.style.animation = 'none'; void res.offsetWidth; res.style.animation = '';
     // En celular el resultado queda abajo: se desplaza para que se vea completo (botones incluidos)
     if (window.innerWidth < 760) setTimeout(function () { res.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 60);
+  }
+  // La cámara tapa la pantalla: el resultado también se muestra encima de ella.
+  function avisoCamara(clase, texto) {
+    var a = $('camara-aviso');
+    a.className = 'camara-aviso ' + clase;
+    a.textContent = texto;
   }
   function error(msg, cuerpo) {
     beep(false);
@@ -181,6 +196,7 @@
   /* ---------- Elegir entre varios productos ---------- */
   function elegir(lista) {
     eligiendo = true;
+    if (camaraAbierta()) cerrarCamara();   // si no, la lista queda tapada
     return new Promise(function (resolve) {
       var cont = $('elegir-lista');
       cont.innerHTML = '';
@@ -299,6 +315,7 @@
     });
     if (p.es_kit) html += '<p class="res-nota">Kit ' + esc(p.sku) + ': se descontó cada pieza.</p>';
     mostrar('res-ok', ICO.ok, esc(titulo), html);
+    if (camaraAbierta()) avisoCamara('res-ok', titulo + ': ' + nombre(p));
     agregarReciente(modo, p, j.movimientos);
     if (!$('mantener').checked) cant.value = 1;
   }
@@ -307,6 +324,7 @@
     if (p.es_kit) throw new Error('Un kit no se cuenta: cuenta cada pieza por separado.');
     beep(true);
     pendienteAjuste = p;
+    if (camaraAbierta()) cerrarCamara();   // hay que escribir el conteo
     mostrar('res-espera', ICO.ajuste, esc(nombre(p)),
       '<span class="mono sutil">' + esc(p.sku) + '</span> · <span class="sutil">El sistema dice ' + fmt(p.stock) + '</span>' +
       '<form id="form-conteo" class="form-conteo"><label>¿Cuántas contaste? <input id="conteo" type="number" min="0" max="99999" inputmode="numeric" required></label>' +
@@ -584,67 +602,112 @@
   });
 
   /* ---------- Cámara ---------- */
-  var stream = null, lectorZX = null, detector = null, ultimo = { c: '', t: 0 }, corriendo = false;
+  var stream = null, ultimo = { c: '', t: 0 };
+  // Fuera del bloque animado: si no, no cubren toda la pantalla
+  document.body.appendChild($('camara'));
+  document.body.appendChild($('elegir'));
+  var turno = 0;            // cambia al abrir o cerrar: descarta lo que llegue tarde (p. ej. el permiso)
+  var reabrir = false;      // la cámara estaba abierta cuando se bloqueó el teléfono
+  // Alta resolución: Safari entrega 640x480 si no se pide, y así no se leen los códigos pequeños.
+  var VIDEO = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false };
+  function camaraAbierta() { return !$('camara').hidden; }
   function leido(codigo) {
     var ahora = Date.now();
-    if (codigo === ultimo.c && ahora - ultimo.t < 2500) return; // evita leer dos veces el mismo
-    ultimo = { c: codigo, t: ahora };
+    if (codigo === ultimo.c && ahora - ultimo.t < 2500) { ultimo.t = ahora; return; } // sigue a la vista: cuenta una sola vez
     if (pendienteAjuste || eligiendo) return;
+    ultimo = { c: codigo, t: ahora };
     encolar(codigo);
   }
   function abrirCamara() {
-    $('camara').hidden = false;
-    var video = $('video');
+    if (camaraAbierta()) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      cerrarCamara();
       window.avisar('La cámara no está disponible', 'Este navegador no permite usar la cámara. La app debe abrirse con https.');
       return;
     }
-    var formatos = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'];
-    var usarNativo = false;
-    if ('BarcodeDetector' in window) {
-      try { detector = new window.BarcodeDetector({ formats: formatos }); usarNativo = true; } catch (e) { usarNativo = false; }
-    }
-    if (usarNativo) {
-      navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false })
-        .then(function (s) {
-          stream = s; video.srcObject = s; return video.play();
-        }).then(function () {
-          corriendo = true;
-          (function ciclo() {
-            if (!corriendo) return;
-            detector.detect(video).then(function (r) {
-              if (r && r.length) leido(r[0].rawValue);
-            }).catch(function () {}).then(function () { if (corriendo) setTimeout(ciclo, 180); });
-          })();
-        }).catch(errorCamara);
-    } else if (window.ZXing) {
-      var hints = new Map();
-      var F = ZXing.BarcodeFormat;
-      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.QR_CODE]);
-      hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
-      lectorZX = new ZXing.BrowserMultiFormatReader(hints, 300);
-      corriendo = true;
-      lectorZX.decodeFromConstraints({ video: { facingMode: { ideal: 'environment' } }, audio: false }, video, function (r) {
-        if (r && corriendo) leido(r.getText());
-      }).catch(errorCamara);
-    } else {
-      cerrarCamara();
-      window.avisar('No se pudo cargar el lector de cámara', 'Recarga la página e intenta otra vez.');
-    }
+    var mio = ++turno, video = $('video');
+    var vigente = function () { return mio === turno; };
+    $('camara').hidden = false;
+    avisoCamara('', 'Apunta al código de barras');
+    navigator.mediaDevices.getUserMedia(VIDEO).then(function (s) {
+      if (!vigente()) { apagar(s); return; }   // se cerró antes de dar el permiso
+      stream = s;
+      if ('BarcodeDetector' in window) {
+        var detector = null;
+        try { detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'] }); } catch (e) {}
+        if (detector) return leerNativo(detector, video, vigente);
+      }
+      if (!window.ZXing) {
+        cerrarCamara();
+        window.avisar('No se pudo cargar el lector de cámara', 'Recarga la página e intenta otra vez.');
+        return;
+      }
+      return leerZXing(video, vigente);
+    }).catch(function (e) { if (vigente()) errorCamara(e); });
+  }
+  function leerNativo(detector, video, vigente) {
+    video.srcObject = stream;
+    return video.play().then(function () {
+      (function ciclo() {
+        if (!vigente()) return;
+        detector.detect(video).then(function (r) {
+          if (vigente() && r && r.length) leido(r[0].rawValue);
+        }).catch(function () {}).then(function () { if (vigente()) setTimeout(ciclo, 180); });
+      })();
+    });
+  }
+  // Safari (iPhone) no trae lector propio: se usa ZXing cuadro por cuadro. No se usa su modo de
+  // video (decodeFromStream) porque invierte los colores en casi todos los cuadros y no lee.
+  function leerZXing(video, vigente) {
+    var hints = new Map();
+    var F = ZXing.BarcodeFormat;
+    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.QR_CODE]);
+    hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+    var lector = new ZXing.MultiFormatReader();
+    lector.setHints(hints);
+    var lienzo = document.createElement('canvas');
+    var g = lienzo.getContext('2d', { willReadFrequently: true });
+    video.srcObject = stream;
+    return video.play().then(function () {
+      (function ciclo() {
+        if (!vigente()) return;
+        if (video.readyState >= 2 && video.videoWidth) {
+          // Solo la franja central, donde está la guía: más rápido y sin leer códigos vecinos
+          var w = video.videoWidth, h = Math.round(video.videoHeight / 2);
+          if (lienzo.width !== w || lienzo.height !== h) { lienzo.width = w; lienzo.height = h; }
+          g.drawImage(video, 0, Math.round(video.videoHeight / 4), w, h, 0, 0, w, h);
+          var r = null;
+          try {
+            r = lector.decodeWithState(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(lienzo))));
+          } catch (e) {}   // sin código en este cuadro
+          if (r) leido(r.getText());
+        }
+        setTimeout(ciclo, 120);
+      })();
+    });
   }
   function errorCamara(e) {
     cerrarCamara();
-    window.avisar('No se pudo abrir la cámara', (e && e.message ? e.message : String(e)) + '. Revisa el permiso de cámara del navegador.');
+    var texto = {
+      NotAllowedError: 'No hay permiso para usar la cámara. En el iPhone: Ajustes → Apps → Safari → Cámara → Permitir. Después recarga la página.',
+      NotFoundError: 'Este equipo no tiene cámara.',
+      NotReadableError: 'Otra app está usando la cámara. Ciérrala e intenta otra vez.'
+    }[e && e.name];
+    window.avisar('No se pudo abrir la cámara', texto || (e && e.message ? e.message : String(e)) + '. Revisa el permiso de cámara del navegador.');
   }
+  function apagar(s) { s.getTracks().forEach(function (t) { t.stop(); }); }
   function cerrarCamara() {
-    corriendo = false;
-    if (lectorZX) { try { lectorZX.reset(); } catch (e) {} lectorZX = null; }
-    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+    turno++;
+    if (stream) { apagar(stream); stream = null; }
+    $('video').srcObject = null;
     $('camara').hidden = true;
     enfocar();
   }
-  $('btn-camara').addEventListener('click', abrirCamara);
+  // Al bloquear el iPhone o cambiar de app la imagen se congela: se apaga y se abre de nuevo al volver.
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { reabrir = camaraAbierta() && !!stream; if (reabrir) cerrarCamara(); }
+    else if (reabrir) { reabrir = false; ultimo.t = Date.now(); abrirCamara(); }   // no vuelve a contar el último código
+  });
+  $('btn-camara').addEventListener('click', function () { ultimo = { c: '', t: 0 }; abrirCamara(); });
   $('cerrar-camara').addEventListener('click', cerrarCamara);
 
   // Avisa si cierras la página con escaneos todavía en fila

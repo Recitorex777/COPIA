@@ -40,6 +40,21 @@ function valor(string $sql, array $params = [])
     return $r === false ? null : $r;
 }
 
+/** Corre $fn en una transacción: se guarda todo o nada. */
+function transaccion(callable $fn)
+{
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $r = $fn();
+        $pdo->commit();
+        return $r;
+    } catch (Throwable $ex) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $ex;
+    }
+}
+
 function ajuste_app(string $clave, $defecto = null)
 {
     static $cache = null;

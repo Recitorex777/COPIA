@@ -91,7 +91,7 @@ $alc = function ($x) {
 </section>
 <?php endif; ?>
 
-<script>
+<script nonce="<?= nonce() ?>">
 (function () {
   var t = document.getElementById('tipo-regla'), a = document.getElementById('alcance');
   function act() {

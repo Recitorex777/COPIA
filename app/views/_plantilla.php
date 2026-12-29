@@ -13,13 +13,14 @@ if ($u) {
     if (puede('sugeridos')) $secundario['sugeridos'] = 'Mínimos sugeridos';
     if (puede('importar')) $secundario['importar'] = 'Importar';
     if (puede('usuarios')) $secundario['usuarios'] = 'Usuarios';
+    if (puede('bitacora')) $secundario['bitacora'] = 'Bitácora';
 }
 // Barra inferior del celular: máximo 4 + "Más"
 $movil = array_intersect_key($principal, array_flip(['inicio', 'inventario', 'escanear', 'alertas']));
 $en_mas = array_diff_key($principal + $secundario, $movil);
 $n_alertas = $u && puede('alertas') ? contar_alertas_abiertas() : 0;
 $iniciales = $u ? mb_strtoupper(implode('', array_map(fn($w) => mb_substr($w, 0, 1), array_slice(preg_split('/\s+/', trim($u['nombre'])), 0, 2)))) : '';
-$v = '3';
+$v = '5';
 ?><!DOCTYPE html>
 <html lang="es">
 <head>
@@ -30,7 +31,7 @@ $v = '3';
 <meta name="theme-color" content="#08080A" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <title><?= e($titulo ?? 'Inventario') ?> · Inventario Xtremechiwas</title>
-<script>try{var t=localStorage.getItem('tema');if(t)document.documentElement.dataset.tema=t}catch(e){}</script>
+<script nonce="<?= nonce() ?>">try{var t=localStorage.getItem('tema');if(t)document.documentElement.dataset.tema=t}catch(e){}</script>
 <link rel="preload" href="assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/app.css?v=<?= $v ?>">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23D1D1D6'/><stop offset='1' stop-color='%23847D74'/></linearGradient></defs><rect width='32' height='32' rx='8' fill='url(%23g)'/><path d='M8 10h2v12H8zm3.5 0h1v12h-1zm2.5 0h2.5v12H14zm4 0h1v12h-1zm2.5 0h3v12h-3z' fill='%231C1C1E'/></svg>">

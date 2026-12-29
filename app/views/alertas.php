@@ -9,11 +9,11 @@
 
 <form class="filtros" method="get">
   <input type="hidden" name="p" value="alertas">
-  <select name="estado" onchange="this.form.submit()" aria-label="Estado">
+  <select name="estado" data-auto aria-label="Estado">
     <option value="abierta" <?= $estado === 'abierta' ? 'selected' : '' ?>>Abiertas</option>
     <option value="resuelta" <?= $estado === 'resuelta' ? 'selected' : '' ?>>Atendidas o resueltas</option>
   </select>
-  <select name="regla" onchange="this.form.submit()" aria-label="Regla">
+  <select name="regla" data-auto aria-label="Regla">
     <option value="">Todas las alertas</option>
     <?php foreach ($reglas as $r): ?>
       <option value="<?= (int)$r['id'] ?>" <?= ($_GET['regla'] ?? '') == $r['id'] ? 'selected' : '' ?>><?= e($r['nombre']) ?></option>

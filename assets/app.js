@@ -112,6 +112,14 @@
     f.addEventListener('submit', function (ev) { ev.preventDefault(); clearTimeout(reloj); cargar(); });
   });
 
+  /* ---------- Listas que filtran al elegir y botones que se bloquean al enviar ---------- */
+  document.querySelectorAll('select[data-auto]').forEach(function (s) {
+    s.addEventListener('change', function () { s.form.submit(); });
+  });
+  document.querySelectorAll('button[data-ocupado]').forEach(function (b) {
+    b.form.addEventListener('submit', function () { setTimeout(function () { b.disabled = true; b.textContent = b.dataset.ocupado; }, 0); });
+  });
+
   /* ---------- Seleccionar todo ---------- */
   document.querySelectorAll('[data-todos]').forEach(function (c) {
     c.addEventListener('change', function () {

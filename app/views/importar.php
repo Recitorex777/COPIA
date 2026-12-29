@@ -12,7 +12,7 @@
     <?= campo_csrf() ?>
     <label>Archivo CSV <input type="file" name="archivo" accept=".csv,text/csv" required></label>
     <label class="check"><input type="checkbox" name="actualizar_stock" checked> Actualizar el stock con la columna Stock (queda registrado como ajuste "Importación")</label>
-    <div><button class="btn btn-primario btn-grande" onclick="var b=this;setTimeout(function(){b.disabled=true;b.textContent='Importando… no cierres la página'},0)"><?= icono('importar') ?> Importar</button></div>
+    <div><button class="btn btn-primario btn-grande" data-ocupado="Importando… no cierres la página"><?= icono('importar') ?> Importar</button></div>
   </form>
 </section>
 <section class="tarjeta">

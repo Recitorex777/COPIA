@@ -330,6 +330,8 @@ input, select, textarea {
   background: var(--superficie-2); box-shadow: inset 0 0 0 1px var(--linea-fuerte);
   transition: box-shadow var(--t-rapida), background-color var(--t-rapida);
 }
+/* Con menos de 16px, Safari en iPhone acerca la pantalla al tocar un campo. */
+@media (pointer: coarse) { input, select, textarea, input.mono { font-size: 16px; } }
 input::placeholder, textarea::placeholder { color: var(--tenue); }
 input:hover, select:hover, textarea:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tinta) 28%, transparent); }
 input:focus, select:focus, textarea:focus { outline: none; background: var(--superficie); box-shadow: inset 0 0 0 1.5px var(--acento), 0 0 0 4px var(--acento-suave); }
@@ -575,6 +577,9 @@ legend { float: left; width: 100%; font-size: .86rem; font-weight: 500; color: v
 .camara video { width: 100%; max-width: 720px; max-height: 75vh; object-fit: cover; border-radius: 0; }
 .camara-guia { position: absolute; width: min(80vw, 560px); height: 130px; top: 50%; left: 50%; transform: translate(-50%, -60%); pointer-events: none; border-radius: 18px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45), inset 0 0 0 2px rgba(255, 255, 255, .9); }
 .camara .btn { position: relative; z-index: 1; }
+.camara-aviso { position: absolute; z-index: 1; top: calc(1rem + env(safe-area-inset-top, 0px)); left: 1rem; right: 1rem; margin: 0 auto; max-width: 560px; padding: .8rem 1rem; border-radius: 14px; text-align: center; font-weight: 600; background: rgba(20, 20, 24, .85); color: #fff; }
+.camara-aviso.res-ok { background: #1b7a43; }
+.camara-aviso.res-error { background: #b3261e; }
 
 /* ---------- Diálogos ---------- */
 .dialogo, .modal-caja {

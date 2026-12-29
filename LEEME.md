@@ -26,7 +26,7 @@ Pónganla en un **subdominio propio**, por ejemplo `inventario.xtremechiwas.com`
 1. **Subdominio:** en hPanel → Dominios → Subdominios, creen `inventario`.
 2. **SSL:** en hPanel → Seguridad → SSL, actívenlo para el subdominio. Sin https la cámara no funciona.
 3. **Base de datos:** en hPanel → Bases de datos → MySQL, creen una base y un usuario con una contraseña larga. Anoten el nombre de la base, el usuario y la contraseña.
-4. **Crear las tablas:** abran phpMyAdmin, elijan la base, vayan a la pestaña **Importar** y suban `sql/schema.sql`.
+4. **Crear las tablas:** abran phpMyAdmin, elijan la base, vayan a la pestaña **Importar** y suban `sql/schema.sql` (crea 11 tablas). Después importen `sql/proteccion-bitacora.sql`, que impide editar o borrar la bitácora. Si ese segundo archivo da el error 1419 (falta el privilegio SUPER), la app funciona igual pero sin ese candado: pidan a soporte de Hostinger que lo active.
 5. **Subir los archivos:** suban todo el contenido de esta carpeta a la carpeta del subdominio (por ejemplo `public_html/inventario` o `domains/inventario.xtremechiwas.com/public_html`). Pueden usar el Administrador de archivos, FTP o Git.
 6. **Configuración:** copien `config.example.php` como `config.php` y llenen los datos de la base, la URL, el correo remitente y una `cron_llave` larga y aleatoria.
 7. **Correo de alertas:** en hPanel → Correos, creen `alertas@xtremechiwas.com`, que es el remitente de los avisos.
@@ -56,7 +56,7 @@ Pónganla en un **subdominio propio**, por ejemplo `inventario.xtremechiwas.com`
 ## 4. Lectores de código de barras
 
 - **USB o Bluetooth:** configúrenlos en modo teclado (HID) y con **sufijo Enter**. La mayoría ya viene así. Abran Escanear, elijan el modo y escaneen: cada lectura se registra sola.
-- **Cámara:** en Escanear, botón 📷 Cámara. Si el navegador tiene lector nativo (Chrome en Android), lo usa porque es muy rápido. Si no lo tiene (por ejemplo Safari en iPhone), usa el lector incluido en la app. La primera vez el navegador pide permiso para usar la cámara.
+- **Cámara:** en Escanear, botón 📷 Cámara. Si el navegador tiene lector nativo (Chrome en Android), lo usa porque es muy rápido. Si no lo tiene (por ejemplo Safari en iPhone), usa el lector incluido en la app. Mientras un código siga a la vista cuenta una sola vez; para contar otra pieza igual, retiren la cámara unos 3 segundos y vuelvan a apuntar, o usen "Piezas por escaneo". Si el iPhone está en silencio no suena el pitido: el resultado aparece arriba de la imagen. La primera vez el navegador pide permiso para usar la cámara.
 - **Si un código no se encuentra,** la app hace un sonido de error y ofrece crear el producto (solo Compras y Administrador).
 - **Si un UPC es de varias variantes,** la app pregunta cuál es.
 
@@ -64,12 +64,19 @@ Pónganla en un **subdominio propio**, por ejemplo `inventario.xtremechiwas.com`
 
 | Rol | Puede |
 |---|---|
-| Administrador | Todo: importar, usuarios, deshacer cualquier movimiento, ajustes |
+| Administrador | Todo: importar, usuarios, bitácora, deshacer cualquier movimiento, ajustes |
 | Compras | Ver, entradas, chequeo, crear y editar productos, alertas, mínimos sugeridos |
 | Bodega | Entradas, salidas, devoluciones, conteos, chequeo, ver alertas, deshacer lo propio (15 min) |
-| Paquetería | Salidas y chequeo |
+| Paquetería | Ver productos y stock, salidas, chequeo, deshacer lo propio (15 min). No exporta ni ve movimientos |
 
 Para cambiar permisos, editen solo la lista `PERMISOS` en `app/permisos.php`.
+
+### Bitácora y acceso
+
+- **Historial** guarda cada movimiento de piezas. **Bitácora** (solo Administrador) guarda lo demás: productos, códigos, kits, mínimos, usuarios, reglas, alertas atendidas, importaciones, exportaciones y accesos, con el valor de antes y el de después. No se puede editar ni borrar.
+- **Bloqueo:** 8 contraseñas incorrectas de una persona la bloquean 15 minutos, sin afectar a los demás de la misma conexión.
+- **Cambiar una contraseña** o desactivar a alguien cierra sus sesiones abiertas.
+- **Si ya tenían la base creada** antes de la bitácora, respáldenla e importen una sola vez `sql/migraciones/001-bitacora-y-sesiones.sql` y luego `sql/proteccion-bitacora.sql`. Las instalaciones nuevas no lo necesitan.
 
 ## 6. Para que siga funcionando a futuro
 
@@ -101,9 +108,13 @@ app/                   Lógica (no accesible desde internet)
   inventario.php       Movimientos, kits, ritmo de venta
   alertas.php          Motor de alertas y correos
   permisos.php         Roles y permisos
+  acceso.php           Límite de intentos y reglas de contraseñas
+  bitacora.php         Registro de cambios
   views/               Pantallas
 assets/                Estilos, scripts y lectores de código (ZXing, JsBarcode)
 cron/alertas.php       Revisión de alertas cada hora
 sql/schema.sql         Estructura de la base de datos
+sql/proteccion-bitacora.sql  Impide editar o borrar la bitácora (se importa después)
+sql/migraciones/       Cambios para bases que ya existían
 herramientas/          Script para consolidar las hojas de Google
 ```

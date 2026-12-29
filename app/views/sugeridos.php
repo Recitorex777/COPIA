@@ -32,7 +32,7 @@
   <div id="campos-sug"></div>
   <?php if ($rows): ?><p style="margin-top:1rem"><button class="btn btn-primario" id="aplicar-sug">Aplicar a los seleccionados</button></p><?php endif; ?>
 </form>
-<script>
+<script nonce="<?= nonce() ?>">
 (function () {
   var todos = document.getElementById('todos-sug');
   if (todos) todos.addEventListener('change', function () { document.querySelectorAll('.sel-sug').forEach(function (c) { c.checked = todos.checked; }); });

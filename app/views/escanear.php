@@ -62,6 +62,7 @@ foreach (['entrada', 'salida', 'devolucion', 'ajuste', 'chequeo', 'ok', 'x', 'av
   <div id="camara" class="camara" hidden>
     <video id="video" playsinline muted></video>
     <div class="camara-guia"></div>
+    <p class="camara-aviso" id="camara-aviso" role="status"></p>
     <button type="button" class="btn btn-grande" id="cerrar-camara">Cerrar cámara</button>
   </div>
 
@@ -81,4 +82,4 @@ foreach (['entrada', 'salida', 'devolucion', 'ajuste', 'chequeo', 'ok', 'x', 'av
   </section>
 </div>
 <script src="assets/vendor/zxing.min.js" defer></script>
-<script src="assets/escaner.js?v=3" defer></script>
+<script src="assets/escaner.js?v=4" defer></script>

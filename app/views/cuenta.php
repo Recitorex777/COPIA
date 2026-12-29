@@ -4,6 +4,6 @@
   <?= campo_csrf() ?>
   <label>Contraseña actual <input name="actual" type="password" required autocomplete="current-password"></label>
   <label>Nueva contraseña <input name="nueva" type="password" minlength="10" required autocomplete="new-password"></label>
-  <p class="ayuda">Mínimo 10 caracteres.</p>
+  <p class="ayuda">Mínimo 10 caracteres. Evita claves comunes, solo números o tu propio usuario.</p>
   <div><button class="btn btn-primario">Cambiar contraseña</button></div>
 </form>

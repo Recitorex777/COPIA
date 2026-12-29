@@ -6,6 +6,41 @@ function e($v): string
     return htmlspecialchars((string)($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+/** Número de un solo uso que autoriza los <script> propios de esta página (CSP). */
+function nonce(): string
+{
+    static $n = null;
+    return $n ??= base64_encode(random_bytes(16));
+}
+
+/** Los parámetros deben ser texto UTF-8; solo unas cuantas listas conocidas pueden llegar como arreglo. */
+function parametros_validos(array $datos): bool
+{
+    foreach ($datos as $clave => $v) {
+        if (is_array($v)) {
+            if (!in_array($clave, ['ids', 'roles', 'aplicar'], true)) return false;
+            foreach ($v as $x) if (is_array($x) || !mb_check_encoding($x, 'UTF-8')) return false;
+        } elseif (!mb_check_encoding((string)$v, 'UTF-8')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Fecha AAAA-MM-DD recibida por URL, o la de defecto si no es válida. */
+function fecha_get(string $clave, string $defecto): string
+{
+    $f = (string)($_GET[$clave] ?? '');
+    return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $f, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1]) ? $f : $defecto;
+}
+
+/** Escribe un renglón de CSV. Un texto que Excel tomaría como fórmula se guarda con ' al inicio. */
+function fila_csv($archivo, array $celdas): void
+{
+    $celdas = array_map(fn($c) => is_string($c) && !is_numeric($c) && preg_match('/^[=+\-@\t\r]/', $c) ? "'" . $c : $c, $celdas);
+    fputcsv($archivo, $celdas, ',', '"', '\\');
+}
+
 function redirigir(string $url): void
 {
     header('Location: ' . $url);
@@ -127,6 +162,7 @@ function icono(string $n, string $clase = 'ico'): string
         'sugeridos' => '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
         'historial' => '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
         'importar' => '<path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>',
+        'bitacora' => '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h5"/><path d="m12.5 16.5 1.5 1.5 3-3"/>',
         'usuarios' => '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3"/>',
         'reglas' => '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
         'cuenta' => '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',

@@ -13,7 +13,7 @@ $paginas = max(1, (int)ceil($total / $por_pagina));
     <h1>Inventario <span class="cuenta"><?= number_format($total) ?></span></h1>
   </div>
   <div class="acciones">
-    <a class="btn" href="<?= e(url_pagina(['p' => 'exportar', 'pag' => null])) ?>"><?= icono('descargar') ?> CSV</a>
+    <?php if (puede('exportar')): ?><a class="btn" href="<?= e(url_pagina(['p' => 'exportar', 'pag' => null])) ?>"><?= icono('descargar') ?> CSV</a><?php endif; ?>
     <?php if (puede('editar_producto')): ?><a class="btn btn-primario" href="?p=producto"><?= icono('mas') ?> Nuevo producto</a><?php endif; ?>
   </div>
 </div>
@@ -22,7 +22,7 @@ $paginas = max(1, (int)ceil($total / $por_pagina));
   <input type="hidden" name="p" value="inventario">
   <?php if ($f !== ''): ?><input type="hidden" name="f" value="<?= e($f) ?>"><?php endif; ?>
   <div class="buscador"><?= icono('buscar') ?><input type="search" name="q" id="q-inventario" value="<?= e($_GET['q'] ?? '') ?>" placeholder="Busca mientras escribes: SKU, código, modelo o marca" aria-label="Buscar" autocomplete="off" spellcheck="false"><span class="buscando" id="buscando" hidden></span></div>
-  <select name="marca" onchange="this.form.submit()" aria-label="Marca">
+  <select name="marca" data-auto aria-label="Marca">
     <option value="">Todas las marcas</option>
     <?php foreach ($marcas as $m): ?>
       <option value="<?= e($m['marca']) ?>" <?= ($_GET['marca'] ?? '') === $m['marca'] ? 'selected' : '' ?>><?= e($m['marca']) ?> (<?= (int)$m['n'] ?>)</option>
@@ -75,7 +75,7 @@ $paginas = max(1, (int)ceil($total / $por_pagina));
 </nav>
 <?php endif; ?>
 </div>
-<script>
+<script nonce="<?= nonce() ?>">
 // Búsqueda en vivo: filtra mientras escribes, sin tener que dar Enter
 (function () {
   var q = document.getElementById('q-inventario'), f = document.getElementById('form-buscar');

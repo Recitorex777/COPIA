@@ -11,7 +11,7 @@
     <label>Usuario para entrar <input name="usuario" autocapitalize="none" spellcheck="false" required pattern="[a-zA-Z0-9._\-]{3,50}" title="De 3 a 50 letras, números, punto, guion o guion bajo, sin espacios" autocomplete="username"></label>
     <label>Correo para recibir alertas <input name="email" type="email" autocomplete="email" placeholder="Opcional"></label>
     <label>Contraseña <input name="pass" type="password" minlength="10" required autocomplete="new-password"></label>
-    <p class="ayuda">Mínimo 10 caracteres.</p>
+    <p class="ayuda">Mínimo 10 caracteres. Evita claves comunes, solo números o tu propio usuario.</p>
     <button class="btn btn-primario btn-grande">Crear administrador</button>
   </form>
 </div>
