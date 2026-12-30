@@ -1,65 +1,28 @@
-<?php $editar = puede('editar_producto'); ?>
-<a class="volver" href="?p=inventario"><?= icono('atras') ?> Inventario</a>
-
-<?php if (!$p):
-    $v = $viejo ?? [];
-    $val = fn($k, $d = '') => e($v[$k] ?? $d); ?>
-  <div class="encabezado"><div><h1>Nuevo producto</h1><p class="bajada">El stock inicial queda registrado como una entrada.</p></div></div>
-  <?php if (!$editar): ?><div class="aviso aviso-error"><?= icono('aviso') ?><span>Tu rol no puede crear productos. Pide a Compras o a un administrador que lo dé de alta.</span></div><?php return; endif; ?>
-  <form method="post" class="tarjeta form-grid" style="max-width:760px">
-    <?= campo_csrf() ?>
-    <input type="hidden" name="accion" value="guardar">
-    <div class="form-grid form-2">
-      <label>Marca <input name="marca" required value="<?= $val('marca') ?>"></label>
-      <label>Modelo <input name="modelo" required value="<?= $val('modelo') ?>"></label>
-      <label>SKU <input name="sku" required class="mono" value="<?= $val('sku') ?>" autocapitalize="characters" spellcheck="false"></label>
-      <label>Código de barras (UPC), si tiene <input name="upc" class="mono" value="<?= e($v['upc'] ?? $nuevo_codigo) ?>" inputmode="numeric" spellcheck="false"></label>
-      <label>Stock inicial <input name="stock_inicial" type="number" min="0" max="9999" value="<?= $val('stock_inicial', '0') ?>"></label>
-      <label>Stock mínimo <input name="stock_min" type="number" min="0" value="<?= $val('stock_min', '0') ?>"></label>
-    </div>
-    <?php if (puede('precios')): ?>
-    <div class="form-grid form-2">
-          <label>Precio <input name="precio" inputmode="decimal" autocomplete="off" placeholder="0.00" value="<?= $val('precio') ?>" required></label>
-          <label>Moneda <select name="moneda"><?php foreach (MONEDAS as $k => $t): ?><option value="<?= $k ?>" <?= ($v['moneda'] ?? 'MXN') === $k ? 'selected' : '' ?>><?= $t ?></option><?php endforeach; ?></select></label>
-        </div>
-    <?php endif; ?>
-    <fieldset class="paquete-envio">
-      <legend>Paquete para envío <span class="sutil">(opcional)</span></legend>
-      <p class="ayuda">Pesa y mide el producto ya empacado. Con eso se calcula el envío.</p>
-      <?php (function () use ($v) { $val = fn($k) => $v[$k] ?? ''; $bloqueado = false; require __DIR__ . '/_paquete.php'; })(); ?>
-      <div data-envio aria-live="polite"><p class="ayuda"><?= FALTA_PAQUETE ?></p></div>
-    </fieldset>
-    <label class="check"><input type="checkbox" name="es_kit" id="es-kit-nuevo" <?= isset($v['es_kit']) ? 'checked' : '' ?>> Es un kit: se vende junto y al sacarlo se descuenta cada pieza</label>
-    <p class="ayuda" id="kit-ayuda" hidden>Un kit no tiene stock propio: el stock inicial no aplica. Después de crearlo agrega sus piezas.</p>
-    <script nonce="<?= nonce() ?>">
-    (function () {
-      var k = document.getElementById('es-kit-nuevo'), s = document.querySelector('[name=stock_inicial]');
-      function act() { s.disabled = k.checked; if (k.checked) s.value = 0; document.getElementById('kit-ayuda').hidden = !k.checked; }
-      k.addEventListener('change', act); act();
-    })();
-    </script>
-    <div><button class="btn btn-primario btn-grande"><?= icono('ok') ?> Crear producto</button></div>
-  </form>
-  <?php return; ?>
-<?php endif; ?>
 <?php
-$st = (int)$p['stock'];
-$tono = $st <= 0 ? 'rojo' : ((int)$p['stock_min'] > 0 && $st <= (int)$p['stock_min'] ? 'ambar' : '');
+/** Ficha de un producto: datos, códigos, piezas de kit, ritmo de venta y kardex. */
+$editar = puede('editar_producto');
+$dis = $editar ? '' : 'disabled';
+$desc = descripcion_producto($p);
+$ubic = texto_ubicacion($p['piso'], $p['seccion']);
+$min = (int)$p['stock_min'];
+$pisos_form = array_values(array_unique(array_column($opciones['ubicaciones'], 'piso')));
+$tiene_interno = (bool)array_filter($codigos, fn($c) => $c['tipo'] === 'interno');
+$nombres_tipo_codigo = ['upc' => 'Código de barras', 'interno' => 'Interno', 'otro' => 'Otro'];
 ?>
-<div class="prod-cab">
+<a class="volver" href="?p=inventario"><?= icono('atras') ?> Productos</a>
+
+<div class="titulo-fila">
   <div>
-    <p class="marca-prod"><?= e($p['marca']) ?><?= $p['es_kit'] ? ' · Kit' : '' ?></p>
-    <h1><?= e($p['modelo']) ?></h1>
-    <div class="sku"><span class="chip chip-mini mono">SKU <?= e($p['sku']) ?></span><?= $p['activo'] ? '' : '<span class="chip chip-mini chip-rojo">Dado de baja</span>' ?></div>
+    <h1><?= e($p['nombre']) ?><?= $p['activo'] ? '' : ' <span class="chip">Desactivado</span>' ?><?= $p['es_kit'] ? ' <span class="chip">Kit</span>' : '' ?></h1>
+    <p class="sutil sin-margen"><?= e(implode(' · ', array_filter([$desc, $ubic !== '' ? 'Ubicación: ' . $ubic : '', $p['sku'] ? 'SKU ' . $p['sku'] : '']))) ?></p>
   </div>
   <div class="acciones">
-    <a class="btn" href="?p=etiquetas&id=<?= (int)$p['id'] ?>" target="_blank" rel="noopener"><?= icono('imprimir') ?> Etiqueta</a>
-    <a class="btn btn-oscuro" href="?p=escanear"><?= icono('escanear') ?> Escanear</a>
+    <?php if ($codigos || $p['sku']): ?><a class="btn" href="?p=etiquetas&amp;id=<?= (int)$p['id'] ?>" target="_blank" rel="noopener"><?= icono('imprimir') ?> Imprimir etiqueta</a><?php endif; ?>
   </div>
 </div>
 
 <?php if (!$p['activo']): ?>
-  <div class="aviso aviso-error"><?= icono('aviso') ?><span style="flex:1">Este producto está <strong>dado de baja</strong>: no aparece en el inventario ni se puede escanear.</span>
+  <div class="aviso aviso-error"><?= icono('aviso') ?><span style="flex:1">Este producto está <strong>desactivado</strong>: no sale en búsquedas, escaneos ni ventas. Su historial se conserva.</span>
     <?php if ($editar): ?><form method="post" class="en-linea"><?= campo_csrf() ?><input type="hidden" name="accion" value="reactivar"><button class="btn btn-chico">Reactivar</button></form><?php endif; ?>
   </div>
 <?php endif; ?>
@@ -67,54 +30,95 @@ $tono = $st <= 0 ? 'rojo' : ((int)$p['stock_min'] > 0 && $st <= (int)$p['stock_m
   <div class="aviso aviso-aviso"><?= icono('aviso') ?><span><strong><?= e($a['regla']) ?>:</strong> <?= e($a['mensaje']) ?></span></div>
 <?php endforeach; ?>
 
-<div class="col-ancha">
+<?php if (!$p['es_kit']): ?>
+<div class="cifras cifras-chicas">
+  <div class="cifra <?= $p['stock'] <= 0 ? 'cifra-rojo' : ($min > 0 && $p['stock'] <= $min ? 'cifra-aviso' : '') ?>"><span class="num"><?= (int)$p['stock'] ?></span><span>existencia</span></div>
+  <div class="cifra"><span class="num"><?= $min > 0 ? $min : '—' ?></span><span><?= $min > 0 ? 'aviso de mínimo' : 'sin aviso de mínimo' ?></span></div>
+</div>
+<?php endif; ?>
+<?php if (!empty($bolsas) && ($bolsas['apartado'] || $bolsas['transito'] || $bolsas['full'])): ?>
+<section class="tarjeta">
+  <h2>Dónde están las piezas</h2>
+  <div class="bolsas">
+    <div><span class="num"><?= (int)$bolsas['bodega'] ?></span><small>Bodega</small></div>
+    <div><span class="num"><?= (int)$bolsas['apartado'] ?></span><small>Apartado</small></div>
+    <div><span class="num"><?= (int)$bolsas['disponible'] ?></span><small>Disponible</small></div>
+    <div><span class="num"><?= (int)$bolsas['transito'] ?></span><small>En tránsito a Full</small></div>
+    <div><span class="num"><?= (int)$bolsas['full'] ?></span><small>En Full</small></div>
+    <div><span class="num"><?= (int)$bolsas['total'] ?></span><small>Total de la empresa</small></div>
+  </div>
+  <?php if ($bolsas['por_cuenta']): ?>
+    <ul class="leyenda leyenda-vertical">
+      <?php foreach ($bolsas['por_cuenta'] as $c): ?>
+        <li><?= e($c['alias']) ?>: <?= (int)$c['full'] ?> en Full<?= $c['no_disponible'] ? ' (+' . (int)$c['no_disponible'] . ' no disponibles)' : '' ?><?= $c['transito'] ? ' · ' . (int)$c['transito'] . ' en tránsito' : '' ?></li>
+      <?php endforeach; ?>
+    </ul>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
+
+<div class="dos-col">
   <section class="tarjeta">
-    <?php if (!$p['es_kit']): ?>
-      <div class="tarjeta-cab" style="align-items:flex-end">
-        <div class="stock-hero <?= $tono ?>"><b><?= number_format($st) ?></b><span class="sutil">en stock</span></div>
-        <span class="sutil">Mínimo: <strong><?= (int)$p['stock_min'] ?></strong></span>
-      </div>
-      <p class="ayuda" style="margin-bottom:1.2rem">El stock cambia solo con entradas, salidas, devoluciones o conteos desde Escanear, para que todo quede registrado.</p>
-    <?php endif; ?>
-    <form method="post" class="form-grid">
+    <h2>Datos del producto</h2>
+    <form method="post" class="form-producto" id="form-producto" data-ignorar="<?= (int)$p['id'] ?>" autocomplete="off">
       <?= campo_csrf() ?>
-      <input type="hidden" name="accion" value="guardar">
-      <?php $f = valores_producto($p); // si un guardado falló, los campos traen lo que se había escrito
-      if ($editar): ?><input type="hidden" name="original" value="<?= e(original_producto($p)) ?>"><?php endif;
-      $f = $viejo + $f; ?>
-      <div class="form-grid form-2">
-        <label>Marca <input name="marca" value="<?= e($f['marca']) ?>" <?= $editar ? '' : 'disabled' ?>></label>
-        <label>Modelo <input name="modelo" value="<?= e($f['modelo']) ?>" <?= $editar ? '' : 'disabled' ?>></label>
-        <label>SKU <input name="sku" value="<?= e($f['sku']) ?>" class="mono" <?= $editar ? '' : 'disabled' ?>></label>
-        <label>Stock mínimo <input name="stock_min" type="number" min="0" value="<?= e($f['stock_min']) ?>" <?= $editar ? '' : 'disabled' ?>></label>
+      <input type="hidden" name="accion" value="guardar"><input type="hidden" name="huella" value="<?= e(huella_producto($p)) ?>">
+      <label class="campo-ancho">Nombre <span class="rojo">*</span>
+        <input name="nombre" value="<?= e($f['nombre']) ?>" required maxlength="255" <?= $dis ?>>
+      </label>
+      <?php foreach (['marca' => 'Marca', 'submarca' => 'Submarca', 'color' => 'Color', 'tipo' => 'Tipo'] as $g => $txt): ?>
+        <label><?= e($txt) ?>
+          <select name="<?= $g ?>_id" data-catalogo="<?= $g ?>" <?= $dis ?>>
+            <option value="">Sin <?= e(mb_strtolower($txt)) ?></option>
+            <?php foreach ($opciones[$g] as $id => $t): ?>
+              <option value="<?= (int)$id ?>" <?= (int)$f[$g . '_id'] === (int)$id ? 'selected' : '' ?><?= $g === 'submarca' ? ' data-marca="' . (int)($opciones['marca_de_submarca'][$id] ?? 0) . '"' : '' ?>><?= e($t) ?></option>
+            <?php endforeach; ?>
+            <?php if ($editar && puede('listas')): ?><option value="__nueva">+ Agregar nueva…</option><?php endif; ?>
+          </select>
+        </label>
+      <?php endforeach; ?>
+      <label class="campo-ancho">SKU <span class="sutil">(opcional)</span>
+        <input name="sku" id="sku" class="mono" value="<?= e($f['sku']) ?>" maxlength="80" spellcheck="false" data-revisar-codigo <?= $dis ?>>
+        <small class="ayuda">El mismo SKU que en la publicación de Mercado Libre, para que las ventas se liguen solas.</small>
+        <small class="aviso-codigo" data-aviso-de="sku" hidden></small>
+      </label>
+      <?php parcial('campos_ubicacion', ['ubicaciones' => $opciones['ubicaciones'], 'pisos' => $pisos_form, 'piso_sel' => (string)$f['piso'], 'ubic_sel' => (int)$f['ubicacion_id'], 'deshabilitado' => !$editar]); ?>
+      <label>Aviso de mínimo
+        <input name="stock_min" type="number" min="0" inputmode="numeric" value="<?= e($escrito ? (string)$f['stock_min'] : ($min > 0 ? (string)$min : '')) ?>" placeholder="Sin aviso" <?= $dis ?>>
+        <small class="ayuda">Avisa cuando queden estas piezas o menos.</small>
+      </label>
+      <?php parcial('campos_compra', ['valores' => $f, 'dis' => $dis]); ?>
+  <fieldset class="campo-ancho paquete-envio">
+    <legend>Paquete para envío</legend>
+    <p class="ayuda">Pesa y mide el producto ya empacado. Con eso se calcula el envío.</p>
+    <?php parcial('paquete', ['val' => fn($k) => sin_ceros($f[$k]), 'bloqueado' => !$editar]); $w = $escrito ? null : peso_envio($p); ?>
+    <div<?= $editar ? ' data-envio' : '' ?> aria-live="polite"><?php if ($w): parcial('costos_envio', ['w' => $w]); else: ?><p class="ayuda"><?= e(FALTA_PAQUETE) ?></p><?php endif; ?></div>
+  </fieldset>
+      <div class="campo-ancho opciones-alta">
+        <label class="check"><input type="checkbox" name="es_kit" value="1" <?= $f['es_kit'] ? 'checked' : '' ?> <?= $dis ?>> Es un kit</label>
+        <label class="check"><input type="checkbox" name="activo" value="1" <?= $f['activo'] ? 'checked' : '' ?> <?= $dis ?>> Activo <span class="sutil">(desactivado deja de salir en búsquedas y ventas, pero conserva su historial)</span></label>
       </div>
-      <?php if (puede('precios')): $m = en_monedas($p['precio'], $p['moneda']); $otra = $p['moneda'] === 'USD' ? 'MXN' : 'USD'; ?>
-        <div class="form-grid form-2">
-          <label>Precio <input name="precio" inputmode="decimal" autocomplete="off" placeholder="0.00" value="<?= e($f['precio']) ?>"<?= $p['precio'] !== null ? ' required' : '' ?>></label>
-          <label>Moneda <select name="moneda"><?php foreach (MONEDAS as $k => $t): ?><option value="<?= $k ?>" <?= $f['moneda'] === $k ? 'selected' : '' ?>><?= $t ?></option><?php endforeach; ?></select></label>
-        </div>
-        <p class="ayuda"><?php if ($p['precio'] === null): ?>Este producto todavía no tiene precio.<?php elseif ($m[$otra] !== null): ?>Equivale a <strong><?= e(dinero($m[$otra], $otra)) ?></strong> con el dólar a <?= e(sin_ceros(number_format(tipo_cambio(), 4))) ?> (<?= e(fecha_corta(ajuste_app('tipo_cambio_fecha'))) ?>).<?php else: ?>Falta capturar el <a href="?p=precios">tipo de cambio</a> para verlo en <?= $otra === 'USD' ? 'dólares' : 'pesos' ?>.<?php endif; ?></p>
-      <?php endif; ?>
-      <fieldset class="paquete-envio">
-        <legend>Paquete para envío</legend>
-        <?php (function () use ($f, $editar) { $val = fn($k) => $f[$k]; $bloqueado = !$editar; require __DIR__ . '/_paquete.php'; })(); ?>
-        <div<?= $editar ? ' data-envio' : '' ?> aria-live="polite"><?php if (!$viejo && ($w = peso_envio($p))): require __DIR__ . '/_costos.php'; else: ?><p class="ayuda"><?= FALTA_PAQUETE ?></p><?php endif; ?></div>
-      </fieldset>
-      <label class="check"><input type="checkbox" name="es_kit" <?= $f['es_kit'] ? 'checked' : '' ?> <?= $editar ? '' : 'disabled' ?>> Es un kit</label>
-      <?php if ($editar): ?><div><button class="btn btn-primario" data-ocupado="Guardando…">Guardar cambios</button></div><?php endif; ?>
+      <?php if ($editar): ?><div class="campo-ancho botones-form"><button class="btn btn-primario">Guardar cambios</button></div><?php endif; ?>
     </form>
+    <p class="sutil">La existencia no se edita aquí: cambia solo con movimientos (entradas, salidas, devoluciones o correcciones), para que todo quede registrado.</p>
   </section>
 
   <section class="tarjeta">
     <h2>Códigos que se pueden escanear</h2>
-    <ul class="codigos">
-      <li><span class="mono"><?= e($p['sku']) ?></span><span class="chip chip-mini">SKU</span></li>
+    <?php if (!$codigos && !$p['sku']): ?>
+      <?php parcial('vacio', ['titulo' => 'Sin código.', 'texto' => 'Agrega el código de barras o genera un código interno para imprimir su etiqueta.']); ?>
+    <?php else: ?>
+    <ul class="lista-codigos">
+      <?php if ($p['sku']): ?>
+        <li><span class="mono"><?= e($p['sku']) ?></span> <span class="chip chip-mini">SKU</span></li>
+      <?php endif; ?>
       <?php foreach ($codigos as $c): ?>
         <li>
           <span class="mono"><?= e($c['codigo']) ?></span>
-          <span class="chip chip-mini"><?= e(['upc' => 'UPC', 'interno' => 'Interno', 'otro' => 'Otro'][$c['tipo']] ?? strtoupper($c['tipo'])) ?></span>
-          <span class="acc">
-            <a href="?p=etiquetas&id=<?= (int)$p['id'] ?>&codigo=<?= urlencode($c['codigo']) ?>" target="_blank" rel="noopener">Etiqueta</a>
+          <span class="chip chip-mini"><?= e($nombres_tipo_codigo[$c['tipo']] ?? $c['tipo']) ?></span>
+          <?php if ($c['compartido']): ?><span class="chip chip-mini chip-aviso" title="Otro producto tiene el mismo código: al escanearlo la app pregunta cuál es">Compartido</span><?php endif; ?>
+          <span class="acciones-codigo">
+            <a href="?p=etiquetas&amp;id=<?= (int)$p['id'] ?>&amp;codigo=<?= urlencode($c['codigo']) ?>" target="_blank">Etiqueta</a>
             <?php if ($editar): ?>
             <form method="post" class="en-linea" data-confirmar="¿Quitar el código <?= e($c['codigo']) ?>?" data-detalle="Ya no se podrá escanear para este producto." data-si="Quitar">
               <?= campo_csrf() ?><input type="hidden" name="accion" value="quitar_codigo"><input type="hidden" name="codigo_id" value="<?= (int)$c['id'] ?>">
@@ -125,18 +129,28 @@ $tono = $st <= 0 ? 'rojo' : ((int)$p['stock_min'] > 0 && $st <= (int)$p['stock_m
         </li>
       <?php endforeach; ?>
     </ul>
+    <?php endif; ?>
     <?php if ($editar): ?>
-      <form method="post" class="fila-form">
+      <form method="post" class="form-codigo" id="form-codigo" data-ignorar="<?= (int)$p['id'] ?>">
         <?= campo_csrf() ?><input type="hidden" name="accion" value="agregar_codigo">
-        <input name="codigo" placeholder="Escanea o escribe un código" class="mono" required aria-label="Código nuevo">
-        <select name="tipo" aria-label="Tipo de código"><option value="upc">UPC</option><option value="otro">Otro</option></select>
-        <button class="btn">Agregar</button>
+        <div class="buscador-escaneo">
+          <input name="codigo" id="nuevo-codigo" placeholder="Escanea o escribe otro código" class="mono" required autocapitalize="none" spellcheck="false" data-revisar-codigo>
+          <button type="button" class="btn btn-camara" id="nuevo-codigo-camara" aria-label="Escanear con la cámara"><?= icono('camara') ?></button>
+        </div>
+        <small class="aviso-codigo" data-aviso-de="nuevo-codigo" hidden></small>
+        <div class="fila-form">
+          <select name="tipo" aria-label="Tipo de código"><option value="upc">Código de barras</option><option value="otro">Otro código</option></select>
+          <?php if ($es_admin): ?>
+            <label class="check" title="Solo si otro producto es una variante del mismo artículo"><input type="checkbox" name="compartir" value="1"> Permitir si otra variante ya lo tiene</label>
+          <?php endif; ?>
+          <button class="btn">Agregar código</button>
+        </div>
       </form>
-      <?php if (!array_filter($codigos, fn($c) => $c['tipo'] === 'interno')): ?>
-        <form method="post">
+      <?php if (!$tiene_interno): ?>
+        <form method="post" class="fila-form">
           <?= campo_csrf() ?><input type="hidden" name="accion" value="codigo_interno">
-          <button class="btn"><?= icono('codigo') ?> Generar código interno</button>
-          <p class="ayuda" style="margin-top:.5rem">Para productos sin código de barras: crea un código XC que imprimes en etiqueta.</p>
+          <button class="btn">Generar código interno</button>
+          <span class="sutil">Para productos sin código de fábrica: crea un código XC para imprimir en etiqueta.</span>
         </form>
       <?php endif; ?>
     <?php endif; ?>
@@ -144,22 +158,21 @@ $tono = $st <= 0 ? 'rojo' : ((int)$p['stock_min'] > 0 && $st <= (int)$p['stock_m
 </div>
 
 <?php if ($p['es_kit']): ?>
-<section class="tarjeta" style="margin-top:1rem">
-  <div class="tarjeta-cab"><h2>Piezas del kit</h2></div>
-  <p class="ayuda" style="margin-bottom:1rem">Al sacar este kit en Salida se descuenta cada pieza. El kit no tiene stock propio.</p>
+<section class="tarjeta">
+  <h2>Piezas del kit</h2>
+  <p class="sutil">Al sacar este kit se descuenta cada pieza. El kit no tiene existencia propia.</p>
   <div class="tabla-scroll">
-  <table class="tabla">
-    <thead><tr><th>Pieza</th><th>SKU</th><th class="num">Por kit</th><th class="num">Stock</th><th></th></tr></thead>
+  <table class="tabla tabla-responsiva">
+    <thead><tr><th>Pieza</th><th class="num">Por kit</th><th class="num">Existencia de la pieza</th><th></th></tr></thead>
     <tbody>
-    <?php if (!$piezas): ?><tr><td colspan="5" class="vacio">Agrega las piezas que forman este kit.</td></tr><?php endif; ?>
+    <?php if (!$piezas): ?><tr class="fila-vacia"><td colspan="4"><?php parcial('vacio', ['titulo' => 'Sin piezas.', 'texto' => 'Agrega las piezas que forman el kit.']); ?></td></tr><?php endif; ?>
     <?php foreach ($piezas as $k): ?>
       <tr>
-        <td><a href="?p=producto&id=<?= (int)$k['pieza_id'] ?>"><?= e($k['marca'] . ' ' . $k['modelo']) ?></a></td>
-        <td class="mono"><?= e($k['sku']) ?></td>
-        <td class="num"><?= (int)$k['cantidad'] ?></td>
-        <td class="num"><?= (int)$k['stock'] ?></td>
-        <td class="der"><?php if ($editar): ?>
-          <form method="post" class="en-linea" data-confirmar="¿Quitar <?= e($k['sku']) ?> del kit?" data-si="Quitar"><?= campo_csrf() ?><input type="hidden" name="accion" value="quitar_pieza"><input type="hidden" name="pieza_id" value="<?= (int)$k['pieza_id'] ?>"><button class="link-rojo">Quitar</button></form>
+        <td data-etiqueta="Pieza" class="celda-principal"><a href="?p=producto&amp;id=<?= (int)$k['pieza_id'] ?>"><?= e($k['nombre']) ?></a><?php if ($k['marca'] || $k['sku']): ?><div class="mov-sub"><?= e(implode(' · ', array_filter([$k['marca'], $k['sku'] ? 'SKU ' . $k['sku'] : null]))) ?></div><?php endif; ?></td>
+        <td data-etiqueta="Por kit" class="num"><?= (int)$k['cantidad'] ?></td>
+        <td data-etiqueta="Existencia" class="num"><?= (int)$k['stock'] ?></td>
+        <td class="der celda-accion"><?php if ($editar): ?>
+          <form method="post" class="en-linea" data-confirmar="¿Quitar <?= e($k['nombre']) ?> del kit?" data-si="Quitar"><?= campo_csrf() ?><input type="hidden" name="accion" value="quitar_pieza"><input type="hidden" name="pieza_id" value="<?= (int)$k['pieza_id'] ?>"><button class="link-rojo">Quitar</button></form>
         <?php endif; ?></td>
       </tr>
     <?php endforeach; ?>
@@ -169,8 +182,8 @@ $tono = $st <= 0 ? 'rojo' : ((int)$p['stock_min'] > 0 && $st <= (int)$p['stock_m
   <?php if ($editar): ?>
     <form method="post" class="fila-form">
       <?= campo_csrf() ?><input type="hidden" name="accion" value="agregar_pieza">
-      <input name="pieza" placeholder="SKU o código de la pieza" class="mono" required aria-label="Pieza">
-      <input name="cantidad" type="number" min="1" value="1" style="max-width:6em;flex:none" aria-label="Cantidad por kit">
+      <input name="pieza" placeholder="Código o SKU de la pieza" class="mono" required>
+      <label class="check">Cantidad <input name="cantidad" type="number" min="1" value="1" inputmode="numeric" class="campo-corto"></label>
       <button class="btn">Agregar pieza</button>
     </form>
   <?php endif; ?>
@@ -178,7 +191,7 @@ $tono = $st <= 0 ? 'rojo' : ((int)$p['stock_min'] > 0 && $st <= (int)$p['stock_m
 <?php endif; ?>
 
 <?php if ($en_kits): ?>
-  <p class="sutil" style="margin-top:1rem">Es pieza de: <?php foreach ($en_kits as $k): ?><a href="?p=producto&id=<?= (int)$k['kit_id'] ?>"><?= e($k['sku']) ?></a> <?php endforeach; ?></p>
+  <p class="sutil">Es pieza de: <?php foreach ($en_kits as $i => $k): ?><?= $i ? ', ' : '' ?><a href="?p=producto&amp;id=<?= (int)$k['kit_id'] ?>"><?= e($k['nombre']) ?></a><?php endforeach; ?></p>
 <?php endif; ?>
 
 <?php if ($ritmo): ?>
@@ -186,47 +199,19 @@ $tono = $st <= 0 ? 'rojo' : ((int)$p['stock_min'] > 0 && $st <= (int)$p['stock_m
   <h2>Ritmo de venta</h2>
   <div class="cifras cifras-chicas">
     <div class="cifra"><span class="num"><?= $ritmo['venta_7'] ?></span><span>vendidas en 7 días</span></div>
-    <div class="cifra"><span class="num"><?= number_format($ritmo['prom_diario'], 1) ?></span><span>al día en promedio</span></div>
-    <div class="cifra"><span class="num"><?= $ritmo['dias_alcanza'] === null ? '—' : (int)floor($ritmo['dias_alcanza']) ?></span><span>días que alcanza el stock</span></div>
-    <div class="cifra"><span class="num"><?= $ritmo['sugerido'] ?></span><span>stock mínimo sugerido</span></div>
+    <div class="cifra"><span class="num"><?= number_format($ritmo['prom_diario'], 2) ?></span><span>promedio al día (<?= $ritmo['dias_hist'] ?> días)</span></div>
+    <div class="cifra"><span class="num"><?= $ritmo['dias_alcanza'] === null ? '—' : (int)floor($ritmo['dias_alcanza']) ?></span><span>días que alcanza la existencia</span></div>
+    <div class="cifra"><span class="num"><?= $ritmo['sugerido'] ?></span><span>mínimo sugerido</span></div>
   </div>
 </section>
 <?php endif; ?>
 
-<?php if ($movs !== null): ?>
-<section class="tarjeta">
-  <h2>Últimos movimientos</h2>
-  <div class="tabla-scroll">
-  <table class="tabla">
-    <thead><tr><th>Fecha</th><th>Tipo</th><th class="num">Cantidad</th><th class="num">Stock</th><th>Referencia</th><th>Nota</th><th>Quién</th></tr></thead>
-    <tbody>
-    <?php if (!$movs): ?><tr><td colspan="7" class="vacio">Sin movimientos todavía.</td></tr><?php endif; ?>
-    <?php foreach ($movs as $m): ?>
-      <tr class="<?= $m['revierte_id'] ? 'tachado' : '' ?>">
-        <td class="fecha"><?= e(fecha_corta($m['creado'])) ?></td>
-        <td><?= e(TIPOS_MOVIMIENTO[$m['tipo']]) ?></td>
-        <td class="num <?= $m['cantidad'] < 0 ? 'cant-neg' : 'cant-pos' ?>"><?= $m['cantidad'] > 0 ? '+' : '' ?><?= (int)$m['cantidad'] ?></td>
-        <td class="num sutil"><?= (int)$m['stock_antes'] ?> → <strong style="color:var(--tinta)"><?= (int)$m['stock_despues'] ?></strong></td>
-        <td class="mono"><?= e($m['referencia']) ?></td>
-        <td class="sutil"><?= e($m['nota']) ?></td>
-        <td><?= e($m['usuario']) ?></td>
-      </tr>
-    <?php endforeach; ?>
-    </tbody>
-  </table>
-  </div>
+<?php if ($ver_movimientos): ?>
+<section class="tarjeta" id="kardex">
+  <h2>Movimientos de este producto</h2>
+  <?php parcial('tabla_movimientos', ['movimientos' => $movs, 'sin_producto' => true, 'vacio_texto' => 'Este producto todavía no tiene movimientos.']); ?>
+  <?php parcial('paginacion', ['pg' => $pg_movs]); ?>
 </section>
 <?php endif; ?>
 
-<?php if ($editar && $p['activo']): ?>
-<section class="tarjeta zona-baja">
-  <div>
-    <h2>Dar de baja del catálogo</h2>
-    <p class="ayuda">Deja de aparecer en el inventario y ya no se puede escanear. Su historial se conserva y puedes reactivarlo cuando quieras.</p>
-  </div>
-  <form method="post" data-confirmar="¿Dar de baja «<?= e($p['modelo']) ?>»?" data-detalle="No se borra nada: deja de aparecer y de poder escanearse. Lo puedes reactivar desde el filtro «Dados de baja»." data-si="Dar de baja">
-    <?= campo_csrf() ?><input type="hidden" name="accion" value="baja">
-    <button class="btn btn-peligro">Dar de baja</button>
-  </form>
-</section>
-<?php endif; ?>
+<?php if ($editar): ?><script src="assets/producto.js?v=3" defer></script><?php endif; ?>

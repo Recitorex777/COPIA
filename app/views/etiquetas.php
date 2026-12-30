@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title>Etiqueta <?= e($p['sku']) ?></title>
+<title>Etiqueta <?= e($codigo) ?></title>
 <style>
   @page { size: 50mm 25mm; margin: 0; }
   body { margin: 0; font-family: Arial, Helvetica, sans-serif; }
@@ -22,17 +22,17 @@
   <input type="hidden" name="codigo" value="<?= e($codigo) ?>">
   Etiquetas de 50 × 25 mm · Cantidad: <input type="number" name="n" min="1" max="200" value="<?= (int)$cantidad ?>">
   <button>Actualizar</button>
-  <button type="button" id="imprimir">Imprimir</button>
+  <button type="button" data-imprimir>Imprimir</button>
 </form>
 <?php for ($i = 0; $i < $cantidad; $i++): ?>
   <div class="etiqueta">
-    <div class="txt"><?= e(mb_substr($p['marca'] . ' ' . $p['modelo'], 0, 60)) ?></div>
+    <div class="txt"><?= e(mb_substr(trim(($p['marca'] ?? '') . ' ' . $p['nombre']), 0, 60)) ?></div>
     <svg class="barcode" data-codigo="<?= e($codigo) ?>"></svg>
   </div>
 <?php endfor; ?>
 <script src="assets/vendor/JsBarcode.all.min.js"></script>
-<script nonce="<?= nonce() ?>">
-  document.getElementById('imprimir').addEventListener('click', function () { window.print(); });
+<script nonce="<?= e(csp_nonce()) ?>">
+  document.querySelectorAll('[data-imprimir]').forEach(function (b) { b.addEventListener('click', function () { window.print(); }); });
   document.querySelectorAll('svg.barcode').forEach(function (el) {
     var c = el.getAttribute('data-codigo');
     var fmt = /^\d{12}$/.test(c) ? 'UPC' : (/^\d{13}$/.test(c) ? 'EAN13' : 'CODE128');

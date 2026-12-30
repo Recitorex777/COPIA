@@ -5,7 +5,7 @@
     <label><?= $t ?> (cm) <input name="<?= $k ?>" inputmode="decimal" autocomplete="off" value="<?= e($val($k)) ?>"<?= $bloqueado ? ' disabled' : '' ?>></label>
   <?php endforeach; ?>
 </div>
-<?php if (!$bloqueado && puede('precios') && ($destinos = destinos_envio())): $elegida = zona_elegida(); ?>
+<?php if (!$bloqueado && puede('costos') && ($destinos = destinos_envio())): $elegida = zona_elegida(); ?>
 <label>Enviar a <span class="sutil">(solo para calcular, no se guarda)</span>
   <select name="zona_envio" autocomplete="off"><?php foreach ($destinos as $z): ?><option value="<?= e($z) ?>" <?= $z === $elegida ? 'selected' : '' ?>><?= e(nombre_destino($z)) ?></option><?php endforeach; ?></select></label>
 <?php endif; ?>

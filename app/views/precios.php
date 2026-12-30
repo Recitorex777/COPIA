@@ -1,9 +1,9 @@
-<?php $tc = tipo_cambio(); $val = fn($k) => $_GET[$k] ?? ''; $bloqueado = false; ?>
+<?php $tc = tipo_cambio(); $val = fn($k) => is_scalar($_GET[$k] ?? null) ? (string)$_GET[$k] : ''; ?>
 <div class="encabezado"><div><h1>Precios y envíos</h1><p class="bajada">Todo se captura a mano: la app no consulta el dólar ni las tarifas en internet.</p></div></div>
 <?php if ($sin_precio || $sin_medidas): ?>
 <div class="chips">
-  <?php if ($sin_precio): ?><a class="chip" href="?p=inventario&f=sin_precio"><?= number_format($sin_precio) ?> sin precio</a><?php endif; ?>
-  <?php if ($sin_medidas): ?><a class="chip" href="?p=inventario&f=sin_medidas"><?= number_format($sin_medidas) ?> sin peso o medidas</a><?php endif; ?>
+  <?php if ($sin_precio): ?><a class="chip" href="?p=inventario&amp;f=sin_precio"><?= number_format($sin_precio) ?> sin precio</a><?php endif; ?>
+  <?php if ($sin_medidas): ?><a class="chip" href="?p=inventario&amp;f=sin_medidas"><?= number_format($sin_medidas) ?> sin peso o medidas</a><?php endif; ?>
 </div>
 <?php endif; ?>
 <div class="dos-col">
@@ -11,9 +11,9 @@
   <h2>Tipo de cambio</h2>
   <?php if ($tc): ?>
     <div class="stock-hero"><b>$<?= e(number_format($tc, 2) == $tc ? number_format($tc, 2) : sin_ceros(number_format($tc, 4))) ?></b><span class="sutil">pesos por dólar</span></div>
-    <p class="ayuda" style="margin:.6rem 0 1.2rem">Lo capturó <?= e(ajuste_app('tipo_cambio_por')) ?> el <?= e(fecha_corta(ajuste_app('tipo_cambio_fecha'))) ?>. No cambia hasta que alguien lo actualice.</p>
+    <p class="ayuda" style="margin:.6rem 0 1.2rem">Lo capturó <?= e(ajuste_app('tipo_cambio_por')) ?> el <?= e(fecha_corta(ajuste_app('tipo_cambio_fecha'))) ?>. No cambia hasta que alguien lo actualice.<?php if ($en_dolares): ?> Al cambiarlo se actualizan los pesos de <?= number_format($en_dolares) ?> <?= $en_dolares === 1 ? 'producto' : 'productos' ?> con precio en dólares.<?php endif; ?></p>
   <?php else: ?>
-    <p class="ayuda" style="margin-bottom:1rem">Todavía no hay tipo de cambio. Mientras falte, los precios solo se ven en la moneda en que se capturaron.</p>
+    <p class="ayuda" style="margin-bottom:1rem">Todavía no hay tipo de cambio. Mientras falte, los precios en dólares no se pueden usar en ventas ni reportes, que van en pesos.</p>
   <?php endif; ?>
   <form method="post" action="?p=precios" class="fila-form">
     <?= campo_csrf() ?><input type="hidden" name="accion" value="tipo_cambio">
@@ -22,8 +22,8 @@
   </form>
   <?php if ($cambios): ?>
     <h3>Últimos cambios</h3>
-    <ul class="datos"><?php foreach ($cambios as $c): $x = json_decode((string)$c['cambios'], true)['tipo_cambio'] ?? [null, null]; ?>
-      <li><span class="sutil"><?= e(fecha_corta($c['creado'])) ?> · <?= e($c['usuario']) ?></span><strong><?= $x[0] !== null ? e(sin_ceros($x[0])) . ' → ' : '' ?><?= e(sin_ceros($x[1])) ?></strong></li>
+    <ul class="datos"><?php foreach ($cambios as $c): ?>
+      <li><span class="sutil"><?= e(fecha_corta($c['creado'])) ?></span><span><?= e($c['detalle']) ?></span></li>
     <?php endforeach; ?></ul>
   <?php endif; ?>
 </section>
@@ -32,8 +32,8 @@
   <h2>Calcular un envío</h2>
   <form method="get" action="#calculadora" class="form-grid">
     <input type="hidden" name="p" value="precios">
-    <?php require __DIR__ . '/_paquete.php'; ?>
-    <div data-envio aria-live="polite"><?php if ($calculo): $w = $calculo; require __DIR__ . '/_costos.php'; else: ?><p class="ayuda<?= $error_calculo ? ' ayuda-error' : '' ?>"><?= e($error_calculo ?? FALTA_PAQUETE) ?></p><?php endif; ?></div>
+    <?php parcial('paquete', ['val' => $val, 'bloqueado' => false]); ?>
+    <div data-envio aria-live="polite"><?php if ($calculo): parcial('costos_envio', ['w' => $calculo]); else: ?><p class="ayuda<?= $error_calculo ? ' ayuda-error' : '' ?>"><?= e($error_calculo ?? FALTA_PAQUETE) ?></p><?php endif; ?></div>
     <noscript><button class="btn btn-oscuro">Calcular</button></noscript>
   </form>
 </section>
@@ -47,7 +47,7 @@
   <form method="post" action="?p=precios" class="fila-form">
     <?= campo_csrf() ?><input type="hidden" name="accion" value="tarifa">
     <input name="paqueteria" list="paqueterias" maxlength="60" required placeholder="Paquetería" aria-label="Paquetería" value="<?= e($f['paqueteria'] ?? '') ?>">
-    <datalist id="paqueterias"><?php foreach (array_unique(array_column($tarifas, 'paqueteria')) as $x): ?><option value="<?= e($x) ?>"><?php endforeach; ?></datalist>
+    <datalist id="paqueterias"><?php foreach ($paqueterias as $x): ?><option value="<?= e($x) ?>"><?php endforeach; ?></datalist>
     <input name="zona" list="zonas" maxlength="60" autocomplete="off" placeholder="Zona (opcional)" aria-label="Zona de destino; vacío vale para todas" value="<?= e($f['zona'] ?? '') ?>">
     <datalist id="zonas"><?php foreach (zonas_envio() as $x): ?><option value="<?= e($x) ?>"><?php endforeach; ?></datalist>
     <input name="hasta_kg" value="<?= e($f['hasta_kg'] ?? '') ?>"<?= $f ? ' data-enfocar' : '' ?> inputmode="decimal" autocomplete="off" required placeholder="Hasta (kg)" aria-label="Hasta cuántos kilos">

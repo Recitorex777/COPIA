@@ -1,6 +1,6 @@
 <div class="acceso">
   <div class="acceso-marca">
-    <span class="marca-sello" aria-hidden="true">XC</span>
+    <span class="marca-sello" aria-hidden="true"><?= icono('codigo') ?></span>
     <h1>Bienvenido</h1>
     <p>Crea la cuenta del administrador. Esta pantalla solo aparece la primera vez.</p>
   </div>
@@ -11,7 +11,9 @@
     <label>Usuario para entrar <input name="usuario" autocapitalize="none" spellcheck="false" required pattern="[a-zA-Z0-9._\-]{3,50}" title="De 3 a 50 letras, números, punto, guion o guion bajo, sin espacios" autocomplete="username"></label>
     <label>Correo para recibir alertas <input name="email" type="email" autocomplete="email" placeholder="Opcional"></label>
     <label>Contraseña <input name="pass" type="password" minlength="10" required autocomplete="new-password"></label>
-    <p class="ayuda">Mínimo 10 caracteres. Evita claves comunes, solo números o tu propio usuario.</p>
+    <label>Llave de instalación <input name="llave" type="password" required autocomplete="off">
+      <span class="sutil">La que está en config.php como llave_instalacion.</span></label>
+    <p class="ayuda">Mínimo 10 caracteres.</p>
     <button class="btn btn-primario btn-grande">Crear administrador</button>
   </form>
 </div>

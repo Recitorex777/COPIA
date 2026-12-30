@@ -1,10 +1,20 @@
 # Datos reales: nunca se suben
 config.php
+config.pruebas.php
 
 # Sistema / editor
 .DS_Store
 .vscode/
 .idea/
 *.log
-config.php
-config.php
+
+# Logos subidos desde Configuración (se quedan en el servidor)
+assets/subidas/*
+!assets/subidas/.htaccess
+
+# Fotos de evidencia (datos personales: nombre y dirección en las guías). Se quedan en el servidor.
+datos/
+
+# Manifiesto y zip de despliegue (los genera herramientas/manifiesto.php)
+manifiesto.json
+inventario-*.zip

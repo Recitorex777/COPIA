@@ -1,27 +1,31 @@
-<div class="encabezado"><div><h1>Mi cuenta</h1><p class="bajada"><?= e(usuario()['nombre']) ?> · <?= e(NOMBRES_ROL[usuario()['rol']]) ?></p></div></div>
-<div class="dos-col">
-<form method="post" class="tarjeta form-grid">
+<?php $u = usuario(); ?>
+<div class="encabezado"><div><h1>Mi cuenta</h1><p class="bajada"><?= e($u['nombre']) ?> · <?= e(nombre_rol($u)) ?></p></div></div>
+<form method="post" class="tarjeta form-grid" style="max-width:460px">
   <h2>Cambiar contraseña</h2>
   <?= campo_csrf() ?>
   <label>Contraseña actual <input name="actual" type="password" required autocomplete="current-password"></label>
   <label>Nueva contraseña <input name="nueva" type="password" minlength="10" required autocomplete="new-password"></label>
-  <p class="ayuda">Mínimo 10 caracteres. Evita claves comunes, solo números o tu propio usuario.</p>
+  <p class="ayuda">Mínimo 10 caracteres.</p>
   <div><button class="btn btn-primario">Cambiar contraseña</button></div>
 </form>
-<?php if ($respaldos !== null): ?>
-<form method="post" class="tarjeta form-grid" id="dos-pasos">
-  <h2>Verificación en 2 pasos</h2>
-  <?= campo_csrf() ?>
-  <p style="margin:0"><span class="chip chip-mini chip-ok">Activa</span> Te quedan <strong><?= $respaldos ?></strong> códigos de respaldo.</p>
-  <label>Contraseña actual <input name="actual" type="password" required autocomplete="current-password"></label>
-  <?php $sin_codigo = entro_con_respaldo(); ?>
-  <label>Código de tu app (o uno de respaldo) <input name="codigo" class="mono" maxlength="14"<?= $sin_codigo ? '' : ' required' ?> autocomplete="one-time-code" spellcheck="false"></label>
-  <?php if ($sin_codigo): ?><p class="ayuda">Como entraste con un código de respaldo, para enlazar otro celular puedes dejar el código vacío.</p><?php endif; ?>
-  <div class="acciones">
-    <button class="btn" name="accion" value="cambiar_celular">Enlazar otro celular</button>
-    <button class="btn" name="accion" value="nuevos_codigos">Crear códigos nuevos</button>
-  </div>
-  <p class="ayuda">El celular anterior deja de servir cuando el nuevo quede enlazado. Al crear códigos nuevos, los anteriores dejan de servir.</p>
-</form>
+
+<section class="tarjeta" id="dos-pasos" style="max-width:640px">
+  <h2>Verificación en dos pasos</h2>
+  <p><?= dos_pasos_activo((int)$u['id']) ? 'Activa: al entrar se te pide el código de la app del celular.' : 'Apagada.' ?>
+    <?= dos_pasos_obligatorio($u) ? 'Es obligatoria para administradores.' : 'Es voluntaria: además de la contraseña, al entrar se pide un código de la app del celular.' ?></p>
+  <a class="btn" href="?p=dos_pasos"><?= dos_pasos_activo((int)$u['id']) ? 'Ver, cambiar de celular o desactivar' : 'Activar' ?></a>
+</section>
+
+<?php if (telegram_activo()): $chat = telegram_chat_de((int)$u['id']); $es_admin = es_admin($u); ?>
+<section class="tarjeta" id="telegram" style="max-width:640px">
+  <h2>Telegram</h2>
+  <?php if ($chat): ?>
+    <p>✓ Tu Telegram está ligado. <?= $es_admin ? 'Te llegan las alertas (de las reglas con el canal Telegram) y los avisos urgentes de integraciones, y ' : '' ?>puedes mandar las fotos de evidencia de los pedidos.</p>
+    <form method="post" class="en-linea"><?= campo_csrf() ?><input type="hidden" name="telegram" value="probar"><button class="btn">Mandar prueba</button></form>
+    <form method="post" class="en-linea" data-confirmar="¿Quitar tu Telegram?"><?= campo_csrf() ?><input type="hidden" name="telegram" value="quitar"><button class="btn">Quitar</button></form>
+  <?php else: ?>
+    <p class="sutil">Para mandar las fotos de evidencia de los pedidos<?= $es_admin ? ' y recibir las alertas' : '' ?>. Se abre el bot de la empresa: toca <strong>Iniciar</strong> y queda ligado. El enlace sirve una sola vez y vence en <?= TG_CODIGO_MIN ?> minutos.</p>
+    <form method="post" target="_blank"><?= campo_csrf() ?><input type="hidden" name="telegram" value="ligar"><button class="btn btn-primario">Ligar Telegram</button></form>
+  <?php endif; ?>
+</section>
 <?php endif; ?>
-</div>

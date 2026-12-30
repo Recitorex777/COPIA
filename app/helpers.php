@@ -6,41 +6,6 @@ function e($v): string
     return htmlspecialchars((string)($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-/** Número de un solo uso que autoriza los <script> propios de esta página (CSP). */
-function nonce(): string
-{
-    static $n = null;
-    return $n ??= base64_encode(random_bytes(16));
-}
-
-/** Los parámetros deben ser texto UTF-8; solo unas cuantas listas conocidas pueden llegar como arreglo. */
-function parametros_validos(array $datos): bool
-{
-    foreach ($datos as $clave => $v) {
-        if (is_array($v)) {
-            if (!in_array($clave, ['ids', 'roles', 'aplicar'], true)) return false;
-            foreach ($v as $x) if (is_array($x) || !mb_check_encoding($x, 'UTF-8')) return false;
-        } elseif (!mb_check_encoding((string)$v, 'UTF-8')) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/** Fecha AAAA-MM-DD recibida por URL, o la de defecto si no es válida. */
-function fecha_get(string $clave, string $defecto): string
-{
-    $f = (string)($_GET[$clave] ?? '');
-    return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $f, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1]) ? $f : $defecto;
-}
-
-/** Escribe un renglón de CSV. Un texto que Excel tomaría como fórmula se guarda con ' al inicio. */
-function fila_csv($archivo, array $celdas): void
-{
-    $celdas = array_map(fn($c) => is_string($c) && !is_numeric($c) && preg_match('/^[=+\-@\t\r]/', $c) ? "'" . $c : $c, $celdas);
-    if (fputcsv($archivo, $celdas, ',', '"', '\\') === false) throw new RuntimeException('Se acabó el espacio temporal del servidor al crear el CSV.');
-}
-
 function redirigir(string $url): void
 {
     header('Location: ' . $url);
@@ -61,6 +26,38 @@ function vista(string $nombre, array $datos = []): void
     require APP_DIR . '/views/_plantilla.php';
 }
 
+/**
+ * Vista parcial reutilizable (app/views/_<nombre>.php). No usa la plantilla.
+ * Ejemplo: parcial('paginacion', ['pg' => $pg]);
+ */
+function parcial(string $nombre, array $datos = []): void
+{
+    extract($datos, EXTR_SKIP);
+    require APP_DIR . '/views/_' . preg_replace('/[^a-z_]/', '', $nombre) . '.php';
+}
+
+// Fecha AAAA-MM-DD válida o el valor por defecto (para filtros que llegan por GET).
+function fecha_get(string $clave, string $defecto): string
+{
+    return fecha_valida(is_string($_GET[$clave] ?? null) ? $_GET[$clave] : '', $defecto);
+}
+
+/** Lo mismo, de un formulario (POST). */
+function fecha_get_post(string $clave, string $defecto): string
+{
+    return fecha_valida(is_string($_POST[$clave] ?? null) ? $_POST[$clave] : '', $defecto);
+}
+
+/** 'Y-m-d' válida o el valor por defecto. */
+function fecha_valida(string $v, string $defecto): string
+{
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $v)) {
+        [$a, $m, $d] = array_map('intval', explode('-', $v));
+        if (checkdate($m, $d, $a)) return $v;
+    }
+    return $defecto;
+}
+
 function token_csrf(): string
 {
     if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32));
@@ -77,7 +74,10 @@ function validar_csrf(): void
     $t = $_POST['csrf'] ?? ($_SERVER['HTTP_X_CSRF'] ?? '');
     if (!is_string($t) || !hash_equals(token_csrf(), $t)) {
         $msg = 'La sesión expiró o la página llevaba mucho tiempo abierta. Recarga e intenta de nuevo; no se guardó nada.';
-        if (isset($_SERVER['HTTP_X_CSRF'])) json_respuesta(['error' => $msg], 419);
+        // Las llamadas por fetch reciben JSON; si la sesión ya no existe, app.js manda a la entrada.
+        if (str_starts_with((string)($_GET['p'] ?? ''), 'api_') || isset($_SERVER['HTTP_X_CSRF'])) {
+            json_respuesta(['error' => $msg] + (usuario() ? [] : ['sesion' => 'cerrada']), 419);
+        }
         http_response_code(419);
         vista('error', ['titulo' => 'No se guardó', 'mensaje' => $msg, 'sin_menu' => true]);
         exit;
@@ -144,59 +144,137 @@ function url_pagina(array $cambios = []): string
     return '?' . http_build_query($q);
 }
 
+/**
+ * IP del usuario. Si REMOTE_ADDR es de un CDN de confianza (cdn_ips en config.php: IPs o rangos CIDR; vacía de
+ * fábrica), se toma la primera IP válida de X-Forwarded-For; si no, REMOTE_ADDR como siempre. Así nadie puede
+ * falsear su IP mandando X-Forwarded-For directo al servidor.
+ */
 function ip_cliente(): string
 {
-    return substr($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0', 0, 45);
+    $remota = (string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
+    if (ip_en_lista($remota, (array)config('cdn_ips', []))) {
+        $primera = trim(explode(',', (string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''))[0]);
+        if (filter_var($primera, FILTER_VALIDATE_IP)) return substr($primera, 0, 45);
+    }
+    return substr($remota, 0, 45);
+}
+
+/** ¿$ip está en la lista? Cada elemento es una IP exacta o un rango CIDR (203.0.113.0/24, 2001:db8::/32). */
+function ip_en_lista(string $ip, array $lista): bool
+{
+    $bin = @inet_pton($ip);
+    if ($bin === false) return false;
+    foreach ($lista as $r) {
+        $r = trim((string)$r);
+        if ($r === '') continue;
+        [$red, $bits] = array_pad(explode('/', $r, 2), 2, null);
+        $red_bin = @inet_pton($red);
+        if ($red_bin === false || strlen($red_bin) !== strlen($bin)) continue;
+        $bits = $bits === null ? strlen($bin) * 8 : max(0, min(strlen($bin) * 8, (int)$bits));
+        $bytes = intdiv($bits, 8);
+        if (substr($bin, 0, $bytes) !== substr($red_bin, 0, $bytes)) continue;
+        $resto = $bits % 8;
+        if ($resto && ((ord($bin[$bytes]) ^ ord($red_bin[$bytes])) & (0xFF << (8 - $resto)) & 0xFF)) continue;
+        return true;
+    }
+    return false;
 }
 
 /**
- * Íconos de línea (trazo 1.8, 24×24). Se dibujan con el color del texto.
+ * Empieza una descarga CSV para Excel: UTF-8 con BOM y separador de coma (5.16).
+ * Regresa el recurso para fputcsv(); quien llama termina con exit.
  */
-function icono(string $n, string $clase = 'ico'): string
+function csv_descarga(string $nombre_archivo, array $encabezados)
 {
-    static $p = [
-        'inicio' => '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/>',
-        'escanear' => '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10.5 8v8M14 8v8M17 8v8"/>',
-        'inventario' => '<path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
-        'alertas' => '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
-        'precios' => '<path d="M12.6 3H20a1 1 0 0 1 1 1v7.4a2 2 0 0 1-.6 1.4l-8 8a2 2 0 0 1-2.8 0l-6.4-6.4a2 2 0 0 1 0-2.8l8-8a2 2 0 0 1 1.4-.6Z"/><circle cx="16" cy="8" r="1.6"/>',
-        'sugeridos' => '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
-        'historial' => '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
-        'importar' => '<path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>',
-        'bitacora' => '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h5"/><path d="m12.5 16.5 1.5 1.5 3-3"/>',
-        'usuarios' => '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3"/>',
-        'reglas' => '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
-        'cuenta' => '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
-        'salir' => '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
-        'sol' => '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
-        'luna' => '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>',
-        'camara' => '<path d="M14.5 4h-5L8 6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3Z"/><circle cx="12" cy="13" r="3.5"/>',
-        'mas' => '<path d="M12 5v14M5 12h14"/>',
-        'menos' => '<path d="M5 12h14"/>',
-        'buscar' => '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
-        'descargar' => '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>',
-        'deshacer' => '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
-        'ok' => '<path d="M20 6 9 17l-5-5"/>',
-        'x' => '<path d="M18 6 6 18M6 6l12 12"/>',
-        'aviso' => '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h0"/>',
-        'imprimir' => '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v8H6z"/>',
-        'flecha' => '<path d="m9 18 6-6-6-6"/>',
-        'atras' => '<path d="m15 18-6-6 6-6"/>',
-        'puntos' => '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
-        'entrada' => '<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/>',
-        'salida' => '<path d="M12 20V8M7 13l5-5 5 5"/><path d="M4 4h16"/>',
-        'devolucion' => '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
-        'ajuste' => '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
-        'chequeo' => '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
-        'kit' => '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
-        'codigo' => '<path d="M4 6v12M8 6v12M11 6v12M15 6v12M18 6v12M21 6v12"/>',
-    ];
-    $d = $p[$n] ?? '';
-    return '<svg class="' . $clase . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
+    $nombre_archivo = preg_replace('/[^A-Za-z0-9._-]/', '-', $nombre_archivo);
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="' . $nombre_archivo . '"');
+    header('Cache-Control: no-store');
+    $out = fopen('php://output', 'w');
+    fwrite($out, "\xEF\xBB\xBF");
+    fputcsv($out, $encabezados);
+    return $out;
 }
 
-function saludo(): string
+/** Celda segura para CSV: evita que Excel interprete =, +, -, @ al inicio como fórmula. */
+function celda_csv($v): string
 {
-    $h = (int)date('G');
-    return $h < 12 ? 'Buenos días' : ($h < 19 ? 'Buenas tardes' : 'Buenas noches');
+    $v = (string)$v;
+    return ($v !== '' && strpbrk($v[0], '=+-@') !== false && !is_numeric($v)) ? "'" . $v : $v;
+}
+
+/** UUID v4 para formularios sin JS (id_cliente: un doble envío no duplica). */
+function uuid_v4(): string
+{
+    $b = random_bytes(16);
+    $b[6] = chr((ord($b[6]) & 0x0f) | 0x40);
+    $b[8] = chr((ord($b[8]) & 0x3f) | 0x80);
+    return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($b), 4));
+}
+
+/* ---------- Mayúsculas ----------
+   Todo lo que se escribe a mano se guarda en mayúsculas, para que "Rojo", "rojo" y "ROJO" sean lo mismo.
+   Se aplica al recibir el formulario (index.php) y el cuerpo de la API (api_cuerpo), solo a estos campos
+   de texto libre. Nunca a correos, usuarios de acceso, contraseñas, llaves, URLs ni a los valores de los
+   selects que el código compara (estado, tipo, accion…). Lo ya guardado lo convirtió la migración 007. */
+const CAMPOS_MAYUSCULAS = [
+    'nombre', 'sku', 'valor', 'piso', 'seccion', 'nota', 'notas', 'motivo', 'motivo_forzar', 'detalle', 'referencia',
+    'guia', 'numero_venta', 'codigo', 'upc', 'otros', 'codigos', 'pieza', 'alias', 'inbound_ml', 'alcance_valor',
+    'contacto', 'rfc', 'direccion', 'direccion_envio', 'condiciones', 'envio_via',
+    'empresa_direccion', 'empresa_telefono', 'empresa_rfc', 'nota_leyenda',
+    'cliente',   // cliente nuevo desde la nota: cliente[nombre], cliente[rfc]… (el correo lo vuelve a minúsculas su validación)
+];
+
+function mayus(?string $t): ?string
+{
+    return $t === null ? null : mb_strtoupper($t, 'UTF-8');
+}
+
+/** Pasa a mayúsculas los campos de CAMPOS_MAYUSCULAS (también dentro de listas, como otros[] o codigos{upc, otros[]}). */
+function normalizar_mayusculas(array $datos): array
+{
+    $todo = function ($v) use (&$todo) {
+        if (is_string($v)) return mayus($v);
+        if (is_array($v)) return array_map($todo, $v);
+        return $v;
+    };
+    foreach ($datos as $k => $v) {
+        if (is_string($k) && in_array($k, CAMPOS_MAYUSCULAS, true)) $datos[$k] = $todo($v);
+    }
+    return $datos;
+}
+
+/**
+ * Una PDOException que llegó hasta arriba en una pantalla (index.php): se anota en error_log la pantalla y el
+ * SQLSTATE (con el código del motor, p. ej. 1205 espera de bloqueo, 1213 interbloqueo, 1040/1203 demasiadas
+ * conexiones, 2006 se cayó la conexión) y se muestra "Intenta de nuevo" con 503, en lugar de un 500 en blanco.
+ */
+function manejar_error_bd(PDOException $ex, string $pantalla, bool $es_api, int $nivel_buffer = 0): void
+{
+    $estado = (string)($ex->errorInfo[0] ?? $ex->getCode());
+    $codigo = (string)($ex->errorInfo[1] ?? '');
+    error_log(sprintf('Pantalla %s (%s): SQLSTATE %s%s · %s', $pantalla, $_SERVER['REQUEST_METHOD'] ?? 'CLI', $estado, $codigo !== '' ? " [$codigo]" : '',
+        mb_substr($ex->getMessage(), 0, 300)));
+    try { if (db()->inTransaction()) db()->rollBack(); } catch (Throwable $e) {}
+    while (ob_get_level() > $nivel_buffer) ob_end_clean();   // lo que la vista alcanzó a escribir no sirve
+    if (!headers_sent()) {
+        http_response_code(503);
+        header('Retry-After: 5');
+    }
+    $msg = 'La base de datos no respondió a tiempo. Intenta de nuevo en unos segundos.';
+    if ($es_api) {
+        if (!headers_sent()) header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['error' => $msg], JSON_UNESCAPED_UNICODE);
+        return;
+    }
+    try {
+        ob_start();
+        vista('error', ['titulo' => 'Intenta de nuevo', 'mensaje' => $msg]);
+        ob_end_flush();
+    } catch (Throwable $e) {
+        // Sin base no hay plantilla (menú, contadores): una página mínima.
+        while (ob_get_level() > $nivel_buffer) ob_end_clean();
+        echo '<!DOCTYPE html><html lang="es"><meta charset="utf-8"><title>Intenta de nuevo</title><body style="font-family:system-ui;padding:2rem">'
+           . '<h1>Intenta de nuevo</h1><p>' . e($msg) . '</p><p><a href="">Volver a cargar</a></p></body></html>';
+    }
 }

@@ -9,11 +9,11 @@
 
 <form class="filtros" method="get">
   <input type="hidden" name="p" value="alertas">
-  <select name="estado" data-auto aria-label="Estado">
+  <select name="estado" data-auto-envio aria-label="Estado">
     <option value="abierta" <?= $estado === 'abierta' ? 'selected' : '' ?>>Abiertas</option>
     <option value="resuelta" <?= $estado === 'resuelta' ? 'selected' : '' ?>>Atendidas o resueltas</option>
   </select>
-  <select name="regla" data-auto aria-label="Regla">
+  <select name="regla" data-auto-envio aria-label="Regla">
     <option value="">Todas las alertas</option>
     <?php foreach ($reglas as $r): ?>
       <option value="<?= (int)$r['id'] ?>" <?= ($_GET['regla'] ?? '') == $r['id'] ? 'selected' : '' ?>><?= e($r['nombre']) ?></option>
@@ -32,14 +32,14 @@
     <tbody>
     <?php if (!$rows): ?><tr><td colspan="8" class="vacio"><?= $estado === 'abierta' ? 'Todo en orden: no hay alertas abiertas.' : 'No hay alertas resueltas.' ?></td></tr><?php endif; ?>
     <?php foreach ($rows as $a): ?>
-      <tr>
+      <tr class="<?= $a['tipo'] === 'agotado' ? 'fila-rojo' : '' ?>">
         <?php if ($estado === 'abierta'): ?><td><input type="checkbox" name="ids[]" value="<?= (int)$a['id'] ?>" aria-label="Seleccionar"></td><?php endif; ?>
         <td class="fecha"><?= e(fecha_corta($a['creada'])) ?></td>
-        <td><span style="display:inline-flex;align-items:center;gap:.5rem"><span class="punto <?= $a['tipo'] === 'agotado' ? 'punto-rojo' : 'punto-ambar' ?>"></span><?= e($a['regla']) ?></span></td>
-        <td><a href="?p=producto&id=<?= (int)$a['pid'] ?>"><?= e($a['marca'] . ' ' . $a['modelo']) ?></a></td>
+        <td><span class="con-punto"><span class="punto <?= $a['tipo'] === 'agotado' ? 'punto-rojo' : 'punto-ambar' ?>"></span><?= e($a['regla']) ?></span></td>
+        <td><a href="?p=producto&id=<?= (int)$a['pid'] ?>"><?= e(trim(($a['marca'] ?? '') . ' ' . $a['nombre'])) ?></a></td>
         <td class="mono"><?= e($a['sku']) ?></td>
-        <td class="num"><span class="stock <?= (int)$a['stock'] <= 0 ? 'stock-rojo' : 'stock-ambar' ?>"><?= (int)$a['stock'] ?></span></td>
-        <td class="num"><?= (int)$a['stock_min'] ?></td>
+        <td class="num"><span class="stock <?= (int)$a['stock'] <= 0 ? 'stock-rojo' : ((int)$a['stock_min'] > 0 && (int)$a['stock'] <= (int)$a['stock_min'] ? 'stock-ambar' : '') ?>"><?= (int)$a['stock'] ?></span></td>
+        <td class="num"><?= (int)$a['stock_min'] ?: '—' ?></td>
         <td class="sutil"><?= e($a['mensaje']) ?></td>
       </tr>
     <?php endforeach; ?>

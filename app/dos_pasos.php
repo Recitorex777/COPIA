@@ -1,158 +1,244 @@
 <?php
 declare(strict_types=1);
 
-/*
- * Verificación en 2 pasos (TOTP, RFC 6238): el código de 6 dígitos que cambia cada 30 segundos en una app
- * de autenticación. No usa internet ni correo: el celular y el servidor hacen la misma cuenta con la hora.
- * Es obligatoria para el rol Administrador.
- */
+/* ---------- Verificación en dos pasos (TOTP, RFC 6238) ----------
+   - Códigos de 6 dígitos que cambian cada 30 s, con HMAC-SHA1: los dan Google Authenticator, Microsoft
+     Authenticator, 1Password, etc. En PHP puro, sin librerías.
+   - El secreto (20 bytes) se guarda cifrado con cifrar() en usuarios.totp_secreto_cifrado (018). Mientras se
+     activa, vive solo en la sesión; se guarda cuando el usuario escribe un código bueno.
+   - 8 códigos de respaldo de un solo uso, guardados como hash (usuarios_codigos_respaldo).
+   - OPCIONAL de fábrica (ajustes_app.dos_pasos_obligatorio = 0). Con el ajuste en 1, que solo cambia el
+     administrador principal en Menú → Configuración, es obligatoria para Administrador y Admin CFO: sin
+     activarla, al entrar solo pueden abrir ?p=dos_pasos. Quien ya la activó la sigue usando aunque el ajuste esté
+     en 0: el login pide el código siempre que totp_secreto_cifrado no esté vacío.
+   - Cualquiera puede activarla de forma voluntaria y desactivarla con su contraseña y un código.
+   - Un código ya usado no vale otra vez (totp_ultimo_paso), y el segundo paso usa el mismo bloqueo por
+     intentos que la contraseña (entrada_bloqueada / registrar_fallo_entrada). */
 
-const TOTP_EMISOR = 'Inventario Xtremechiwas';
-const TOTP_SEGUNDOS = 30;
-const FALLOS_CODIGO = 8;          // códigos incorrectos permitidos en 15 minutos
-const MINUTOS_VERIFICAR = 10;     // tiempo para escribir el código después de la contraseña
-const CODIGOS_RESPALDO = 10;
+const TOTP_PERIODO = 30;
+const TOTP_DIGITOS = 6;
+const TOTP_VENTANA = 1;            // acepta el código anterior y el siguiente (relojes un poco desfasados)
+const CODIGOS_RESPALDO = 8;
+const ALFABETO_BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const PAGINAS_SIN_DOS_PASOS = ['dos_pasos', 'salir'];
 
-/** Llave de config.php que cifra los secretos, o null si falta o es la del ejemplo. */
-function llave_2fa(string $uso): ?string
-{
-    $l = (string)config('llave_2fa', '');
-    if (strlen($l) < 32 || str_starts_with($l, 'CAMBIAR')) return null;
-    return hash_hmac('sha256', $uso, $l, true);
-}
-
-/** El secreto se cifra atado al usuario: copiarlo a otra cuenta en la base no sirve. */
-function cifrar_secreto(string $secreto, int $uid): string
-{
-    $iv = random_bytes(12);
-    $c = openssl_encrypt($secreto, 'aes-256-gcm', llave_2fa('secreto'), OPENSSL_RAW_DATA, $iv, $sello, "usuario:$uid");
-    return base64_encode($iv . $sello . $c);
-}
-
-function descifrar_secreto(string $guardado, int $uid): ?string
-{
-    $b = base64_decode($guardado, true);
-    if ($b === false || strlen($b) < 29) return null;
-    $s = openssl_decrypt(substr($b, 28), 'aes-256-gcm', llave_2fa('secreto'), OPENSSL_RAW_DATA, substr($b, 0, 12), substr($b, 12, 16), "usuario:$uid");
-    return $s === false ? null : $s;
-}
-
-const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-
-function a_base32(string $bytes): string
+function base32_codificar(string $bin): string
 {
     $bits = '';
-    foreach (str_split($bytes) as $c) $bits .= str_pad(decbin(ord($c)), 8, '0', STR_PAD_LEFT);
-    return implode('', array_map(fn($g) => BASE32[bindec(str_pad($g, 5, '0'))], str_split($bits, 5)));
+    foreach (str_split($bin) as $c) $bits .= str_pad(decbin(ord($c)), 8, '0', STR_PAD_LEFT);
+    $out = '';
+    foreach (str_split($bits, 5) as $grupo) $out .= ALFABETO_BASE32[bindec(str_pad($grupo, 5, '0'))];
+    return $out;
 }
 
-function codigo_totp(string $secreto, int $paso): string
+function base32_decodificar(string $txt): string
 {
-    $h = hash_hmac('sha1', pack('J', $paso), $secreto, true);
-    $i = ord($h[19]) & 15;
-    return str_pad((string)((unpack('N', substr($h, $i, 4))[1] & 0x7FFFFFFF) % 1000000), 6, '0', STR_PAD_LEFT);
-}
-
-/** Regresa el paso de tiempo al que corresponde el código (acepta 30 s de diferencia de reloj), o null si no es válido. */
-function paso_totp(string $secreto, string $codigo, int $ultimo = 0): ?int
-{
-    $ahora = intdiv(time(), TOTP_SEGUNDOS);
-    $bueno = null;
-    foreach ([0, -1, 1] as $d) if (hash_equals(codigo_totp($secreto, $ahora + $d), $codigo) && $ahora + $d > $ultimo) $bueno ??= $ahora + $d;
-    return $bueno;
-}
-
-/** Dirección que lee la app de autenticación (va en el QR). */
-function uri_totp(string $secreto, string $usuario): string
-{
-    return 'otpauth://totp/' . rawurlencode(TOTP_EMISOR) . ':' . rawurlencode($usuario) . '?' .
-        http_build_query(['secret' => a_base32($secreto), 'issuer' => TOTP_EMISOR, 'algorithm' => 'SHA1', 'digits' => 6, 'period' => TOTP_SEGUNDOS], '', '&', PHP_QUERY_RFC3986);
-}
-
-/**
- * Anota un intento ANTES de revisar el código. Cuenta por usuario desde cualquier conexión: quien llega aquí
- * ya sabe la contraseña, así que lo que hay que frenar es que adivine. Regresa null si está bloqueado.
- */
-function anotar_intento_codigo(int $uid): ?int
-{
-    q('INSERT INTO intentos_login (ip, usuario) VALUES (?,?)', [ip_cliente(), "2p:$uid"]);
-    $id = (int)db()->lastInsertId();
-    $n = (int)valor('SELECT COUNT(*) FROM intentos_login WHERE usuario = ? AND creado > NOW() - INTERVAL 15 MINUTE', ["2p:$uid"]);
-    if ($n > FALLOS_CODIGO) {
-        q('DELETE FROM intentos_login WHERE id = ?', [$id]);
-        return null;
+    $txt = strtoupper(preg_replace('/[\s=-]/', '', $txt));
+    $bits = '';
+    foreach (str_split($txt) as $c) {
+        $v = strpos(ALFABETO_BASE32, $c);
+        if ($v === false) throw new RuntimeException('Clave en base32 no válida.');
+        $bits .= str_pad(decbin($v), 5, '0', STR_PAD_LEFT);
     }
-    return $n;
+    $out = '';
+    foreach (str_split($bits, 8) as $byte) if (strlen($byte) === 8) $out .= chr(bindec($byte));
+    return $out;
 }
 
-function huella_respaldo(string $codigo): string
+/** Código TOTP de $secreto (binario) para el paso $paso (= floor(tiempo / 30)). */
+function totp_codigo(string $secreto, int $paso, int $digitos = TOTP_DIGITOS): string
 {
-    return hash_hmac('sha256', $codigo, llave_2fa('respaldo'));
+    $hmac = hash_hmac('sha1', pack('N2', intdiv($paso, 4294967296), $paso % 4294967296), $secreto, true);
+    $o = ord($hmac[19]) & 0x0F;
+    $n = ((ord($hmac[$o]) & 0x7F) << 24) | (ord($hmac[$o + 1]) << 16) | (ord($hmac[$o + 2]) << 8) | ord($hmac[$o + 3]);
+    return str_pad((string)($n % (10 ** $digitos)), $digitos, '0', STR_PAD_LEFT);
 }
 
-/** Crea códigos nuevos (los anteriores dejan de servir) y los regresa para mostrarlos una sola vez. */
-function nuevos_codigos_respaldo(int $uid): array
+function totp_paso_actual(?int $ahora = null): int
 {
-    q('DELETE FROM codigos_respaldo WHERE usuario_id = ?', [$uid]);
-    $r = [];
-    while (count($r) < CODIGOS_RESPALDO) {
-        $c = substr(a_base32(random_bytes(7)), 0, 10);
-        if (isset($r[$c])) continue;
-        q('INSERT INTO codigos_respaldo (usuario_id, huella) VALUES (?,?)', [$uid, huella_respaldo($c)]);
-        $r[$c] = substr($c, 0, 5) . '-' . substr($c, 5);
-    }
-    return array_values($r);
+    return intdiv($ahora ?? time(), TOTP_PERIODO);
 }
 
-/**
- * Revisa el código de la app o uno de respaldo y lo gasta: ninguno sirve dos veces.
- * Regresa 'app', 'respaldo' o null si no es válido.
- */
-function gastar_codigo(int $uid, string $texto): ?string
+/** Paso del código si es válido dentro de la ventana (y posterior a $ultimo_usado); null si no. */
+function totp_verificar(string $secreto, string $codigo, ?int $ultimo_usado = null, ?int $ahora = null): ?int
 {
-    $c = strtoupper(preg_replace('/[\s\-]+/', '', $texto));
-    if (preg_match('/^\d{6}$/D', $c)) {
-        $u = fila('SELECT totp_secreto, totp_ultimo FROM usuarios WHERE id = ?', [$uid]);
-        if (!$u || $u['totp_secreto'] === null) return null;
-        $secreto = descifrar_secreto($u['totp_secreto'], $uid);
-        if ($secreto === null) throw new RuntimeException('No se puede leer la verificación en 2 pasos: la llave_2fa de config.php cambió. Vuelve a poner la anterior.');
-        $paso = paso_totp($secreto, $c, (int)$u['totp_ultimo']);
-        // Dos peticiones al mismo tiempo con el mismo código: solo una gana.
-        return $paso !== null && q('UPDATE usuarios SET totp_ultimo = ? WHERE id = ? AND totp_ultimo < ?', [$paso, $uid, $paso])->rowCount() === 1 ? 'app' : null;
-    }
-    if (preg_match('/^[A-Z2-7]{10}$/D', $c)) {
-        return q('DELETE FROM codigos_respaldo WHERE usuario_id = ? AND huella = ?', [$uid, huella_respaldo($c)])->rowCount() === 1 ? 'respaldo' : null;
+    $codigo = preg_replace('/\D/', '', $codigo);
+    if (strlen($codigo) !== TOTP_DIGITOS) return null;
+    $actual = totp_paso_actual($ahora);
+    for ($d = -TOTP_VENTANA; $d <= TOTP_VENTANA; $d++) {
+        $paso = $actual + $d;
+        if ($ultimo_usado !== null && $paso <= $ultimo_usado) continue;
+        if (hash_equals(totp_codigo($secreto, $paso), $codigo)) return $paso;
     }
     return null;
 }
 
-/** Abre la sesión. $dos_pasos = la persona ya comprobó su código (sin eso un administrador no entra: ver usuario()). */
-function abrir_sesion(array $u, bool $dos_pasos): void
+/** otpauth:// para las apps de códigos (el celular lo abre directo). */
+function totp_uri(string $secreto_b32, string $cuenta): string
 {
-    session_regenerate_id(true);
-    $_SESSION = ['ultimo_uso' => time()]; // nada de quien usó antes este navegador
-    $_SESSION['uid'] = (int)$u['id'];
-    $_SESSION['sesion'] = (int)$u['sesion'];
-    $_SESSION['dos_pasos'] = $dos_pasos;
-    q("INSERT INTO bitacora (usuario_id, usuario, accion, entidad, ip) VALUES (?, ?, 'entrar', 'sesion', ?)", [$u['id'], $u['usuario'], ip_cliente()]);
+    $emisor = sistema_nombre();
+    return 'otpauth://totp/' . rawurlencode($emisor . ':' . $cuenta) . '?' . http_build_query(
+        ['secret' => $secreto_b32, 'issuer' => $emisor, 'algorithm' => 'SHA1', 'digits' => TOTP_DIGITOS, 'period' => TOTP_PERIODO], '', '&', PHP_QUERY_RFC3986);
 }
 
-/** Acaba de entrar con un código de respaldo (dura 10 minutos). */
-function entro_con_respaldo(): bool
+/* ---------- Estado por usuario ---------- */
+
+/** ¿El usuario tiene la verificación en dos pasos activa? */
+function dos_pasos_activo(int $usuario_id): bool
 {
-    return ($_SESSION['con_respaldo'] ?? 0) > time();
+    try {
+        return (string)valor('SELECT totp_secreto_cifrado FROM usuarios WHERE id = ?', [$usuario_id]) !== '';
+    } catch (PDOException $ex) {
+        if ($ex->getCode() === '42S22') return false;   // sin la migración 018
+        throw $ex;
+    }
 }
 
-/** Quién está a media verificación (ya puso su contraseña), o null si no hay nadie o tardó demasiado. */
-function usuario_por_verificar(): ?array
+/** ¿Está encendido "Exigir verificación en dos pasos a los administradores"? Apagado (0) de fábrica. */
+function dos_pasos_exigida(): bool
 {
-    $v = $_SESSION['verificar'] ?? null;
-    if (!$v || time() > $v['hasta']) { unset($_SESSION['verificar']); return null; }
-    return fila('SELECT id, nombre, usuario, rol, sesion, totp_secreto FROM usuarios WHERE id = ? AND activo = 1 AND sesion = ?', [$v['uid'], $v['sesion']]);
+    return (string)ajuste_app('dos_pasos_obligatorio', '0') === '1';
 }
 
-/** $configurar = enlazar un celular aunque ya tenga uno. */
-function pedir_verificacion(int $uid, int $sesion, bool $configurar = false): void
+/** ¿Este usuario debe tenerla? Solo con el ajuste encendido, y solo Administrador y Admin CFO. */
+function dos_pasos_obligatorio(array $u): bool
 {
-    $_SESSION['verificar'] = ['uid' => $uid, 'sesion' => $sesion, 'hasta' => time() + MINUTOS_VERIFICAR * 60, 'configurar' => $configurar];
+    return dos_pasos_exigida() && in_array((string)($u['rol'] ?? ''), ROLES_ADMIN, true) && !isset($u['permisos']);   // las llaves de API no
+}
+
+/** El principal enciende o apaga la obligación para administradores. Pide su contraseña; bitácora y Telegram. */
+function cambiar_exigir_dos_pasos(bool $exigir, array $quien): bool
+{
+    if (!es_admin_principal((int)$quien['id'])) throw new RuntimeException('Solo el administrador principal puede cambiar si se exige la verificación en dos pasos.');
+    if ($exigir === dos_pasos_exigida()) return false;
+    exigir_reautenticacion($quien, ($exigir ? 'exigir' : 'dejar de exigir') . ' la verificación en dos pasos a los administradores');
+    guardar_ajuste('dos_pasos_obligatorio', $exigir ? '1' : '0');
+    $txt = $exigir ? 'encendió: ahora se exige la verificación en dos pasos a los administradores' : 'apagó la verificación en dos pasos obligatoria para administradores (quien ya la tiene la sigue usando)';
+    bitacora('configuracion', $quien['nombre'] . ' ' . $txt, 'configuracion');
+    avisar_alto_impacto($quien, $txt . '.');
+    return true;
+}
+
+/** ¿Hay que mandarlo a activar la verificación antes de abrir $pagina? */
+function debe_activar_dos_pasos(array $u, string $pagina): bool
+{
+    if (in_array($pagina, PAGINAS_SIN_DOS_PASOS, true) || !dos_pasos_obligatorio($u)) return false;
+    if (!columna_existe('usuarios', 'totp_secreto_cifrado')) return false;   // sin la migración 018 no se exige
+    return !dos_pasos_activo((int)$u['id']);
+}
+
+/** ¿Existe la columna? (para que el código funcione antes de correr una migración). Con caché por petición. */
+function columna_existe(string $tabla, string $columna): bool
+{
+    $k = "$tabla.$columna";
+    if (!isset($GLOBALS['__columnas'][$k])) {
+        $GLOBALS['__columnas'][$k] = (bool)valor('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$tabla, $columna]);
+    }
+    return $GLOBALS['__columnas'][$k];
+}
+
+/* ---------- Activar ---------- */
+
+/** Secreto nuevo (binario de 20 bytes) para empezar a activar. */
+function totp_secreto_nuevo(): string
+{
+    return random_bytes(20);
+}
+
+/**
+ * Activa la verificación: revisa el código contra el secreto propuesto, guarda el secreto cifrado y crea
+ * códigos de respaldo nuevos. Regresa los 8 códigos de respaldo en claro (única vez que se ven).
+ */
+function activar_dos_pasos(int $usuario_id, string $secreto, string $codigo): array
+{
+    $paso = totp_verificar($secreto, $codigo);
+    if ($paso === null) throw new RuntimeException('Ese código no coincide. Revisa que la hora del celular esté bien y escribe el código que se ve ahora.');
+    $codigos = [];
+    db()->beginTransaction();
+    try {
+        q('UPDATE usuarios SET totp_secreto_cifrado = ?, totp_ultimo_paso = ? WHERE id = ?', [cifrar($secreto), $paso, $usuario_id]);
+        q('DELETE FROM usuarios_codigos_respaldo WHERE usuario_id = ?', [$usuario_id]);
+        for ($i = 0; $i < CODIGOS_RESPALDO; $i++) {
+            $c = strtoupper(substr(base32_codificar(random_bytes(10)), 0, 10));
+            $codigos[] = substr($c, 0, 5) . '-' . substr($c, 5);
+            q('INSERT INTO usuarios_codigos_respaldo (usuario_id, hash) VALUES (?, ?)', [$usuario_id, hash_codigo_respaldo($c)]);
+        }
+        db()->commit();
+    } catch (Throwable $ex) {
+        db()->rollBack();
+        throw $ex;
+    }
+    bitacora('usuario_cambio', usuario_nombre($usuario_id) . ' activó la verificación en dos pasos', 'usuario', $usuario_id);
+    return $codigos;
+}
+
+/** El principal quita la verificación de otra cuenta (celular perdido). Si es obligatoria, al entrar tendrá que activarla de nuevo. */
+function quitar_dos_pasos(int $usuario_id, array $quien): void
+{
+    if (!es_admin_principal((int)$quien['id'])) throw new RuntimeException('Solo el administrador principal puede quitar la verificación en dos pasos de una cuenta.');
+    q('UPDATE usuarios SET totp_secreto_cifrado = NULL, totp_ultimo_paso = NULL WHERE id = ?', [$usuario_id]);
+    q('DELETE FROM usuarios_codigos_respaldo WHERE usuario_id = ?', [$usuario_id]);
+    cerrar_sesiones_de_usuario($usuario_id, (int)$quien['id']);
+    bitacora('usuario_cambio', $quien['nombre'] . ' quitó la verificación en dos pasos de ' . usuario_nombre($usuario_id), 'usuario', $usuario_id);
+}
+
+/**
+ * El propio usuario la desactiva: pide su contraseña (siempre, aunque la haya confirmado hace poco) y un código
+ * válido de la app o uno de respaldo. Borra el secreto y los códigos de respaldo; queda en la bitácora.
+ */
+function desactivar_dos_pasos(array $u, string $pass, string $codigo, string $ip): void
+{
+    $uid = (int)$u['id'];
+    if (!dos_pasos_activo($uid)) throw new RuntimeException('La verificación en dos pasos no está activa.');
+    if (dos_pasos_obligatorio($u)) throw new RuntimeException('Es obligatoria para administradores: no se puede desactivar. Puedes cambiar de celular.');
+    unset($_SESSION['reauth']);   // la contraseña se pide aquí siempre
+    exigir_reautenticacion($u, 'desactivar la verificación en dos pasos', ['confirmar_pass' => $pass]);
+    if (trim($codigo) === '') throw new RuntimeException('Escribe el código de la app (o uno de respaldo).');
+    if ($error = verificar_segundo_paso($uid, $codigo, $ip)) throw new RuntimeException($error);
+    q('UPDATE usuarios SET totp_secreto_cifrado = NULL, totp_ultimo_paso = NULL WHERE id = ?', [$uid]);
+    q('DELETE FROM usuarios_codigos_respaldo WHERE usuario_id = ?', [$uid]);
+    bitacora('usuario_cambio', usuario_nombre($uid) . ' desactivó su verificación en dos pasos', 'usuario', $uid);
+    avisar_alto_impacto($u, 'desactivó su verificación en dos pasos.');
+}
+
+function hash_codigo_respaldo(string $codigo): string
+{
+    return hash('sha256', strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $codigo)));
+}
+
+/* ---------- Segundo paso al entrar ---------- */
+
+/**
+ * Revisa el código del segundo paso (de la app o de respaldo). Usa el mismo bloqueo que la contraseña.
+ * Regresa null si es bueno, o el mensaje de error.
+ */
+function verificar_segundo_paso(int $usuario_id, string $codigo, string $ip): ?string
+{
+    $u = fila('SELECT usuario, totp_secreto_cifrado, totp_ultimo_paso FROM usuarios WHERE id = ? AND activo = 1', [$usuario_id]);
+    if (!$u || (string)$u['totp_secreto_cifrado'] === '') return 'Vuelve a entrar.';
+    if ($bloqueo = entrada_bloqueada((string)$u['usuario'], $ip)) return $bloqueo;
+    $limpio = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $codigo));
+    if (preg_match('/^\d{6}$/', $limpio)) {
+        $paso = totp_verificar(descifrar((string)$u['totp_secreto_cifrado']), $limpio, $u['totp_ultimo_paso'] !== null ? (int)$u['totp_ultimo_paso'] : null);
+        if ($paso !== null) {
+            q('UPDATE usuarios SET totp_ultimo_paso = ? WHERE id = ?', [$paso, $usuario_id]);
+            return null;
+        }
+    } elseif (strlen($limpio) === 10) {
+        $usado = q('UPDATE usuarios_codigos_respaldo SET usado = NOW() WHERE usuario_id = ? AND hash = ? AND usado IS NULL',
+            [$usuario_id, hash_codigo_respaldo($limpio)])->rowCount();
+        if ($usado) {
+            $quedan = (int)valor('SELECT COUNT(*) FROM usuarios_codigos_respaldo WHERE usuario_id = ? AND usado IS NULL', [$usuario_id]);
+            bitacora('acceso', usuario_nombre($usuario_id) . " entró con un código de respaldo (le quedan $quedan)", 'usuario', $usuario_id, $usuario_id);
+            return null;
+        }
+    }
+    registrar_fallo_entrada((string)$u['usuario'], $ip);
+    bitacora('acceso_fallido', 'Código de verificación incorrecto para ' . usuario_nombre($usuario_id), 'usuario', $usuario_id, null);
+    return 'Ese código no es correcto o ya se usó.';
+}
+
+function codigos_respaldo_restantes(int $usuario_id): int
+{
+    return (int)valor('SELECT COUNT(*) FROM usuarios_codigos_respaldo WHERE usuario_id = ? AND usado IS NULL', [$usuario_id]);
 }

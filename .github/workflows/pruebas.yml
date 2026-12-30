@@ -1,0 +1,78 @@
+# Pruebas en cada push y en cada pull request: sintaxis de PHP 8.0, las pruebas completas contra MariaDB 10.6
+# (lo mismo que Hostinger) y gitleaks para que no se suba ningún secreto.
+# El config.pruebas.php se genera aquí con valores de prueba; no usa ningún secreto del repositorio.
+name: Pruebas
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mariadb:
+        image: mariadb:10.6
+        env:
+          MARIADB_ROOT_PASSWORD: pruebas
+          MARIADB_DATABASE: inventario_pruebas
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.0'
+          extensions: mbstring, pdo_mysql, sodium, curl, openssl, intl
+          coverage: none
+          ini-values: date.timezone=America/Chihuahua
+
+      - name: Sintaxis (php -l) de todo el código
+        run: |
+          set -e
+          find . -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 -P4 php -l > /tmp/lint.txt || { grep -v '^No syntax errors' /tmp/lint.txt; exit 1; }
+          echo "$(wc -l < /tmp/lint.txt) archivos sin errores de sintaxis"
+
+      - name: Generar config.pruebas.php (sin secretos reales)
+        run: |
+          LLAVE=$(php -r 'echo base64_encode(random_bytes(32));')
+          cat > config.pruebas.php <<PHP
+          <?php
+          return [
+              'db' => ['host' => '127.0.0.1;port=3306', 'name' => 'inventario_pruebas', 'user' => 'root', 'pass' => 'pruebas'],
+              'url' => 'http://localhost',
+              'correo_remitente' => 'pruebas@localhost',
+              'telegram_bot_token' => '',
+              'cron_llave' => 'llave-de-pruebas-ci',
+              'llave_cifrado' => '$LLAVE',
+              'ml_client_id' => 'APP_PRUEBA',
+              'ml_client_secret' => 'SECRETO_PRUEBA',
+              'zona_horaria' => 'America/Chihuahua',
+              'depurar' => true,
+          ];
+          PHP
+
+      - name: Pruebas
+        run: INVENTARIO_CONFIG=config.pruebas.php php tests/correr.php
+
+  secretos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks (todo el historial)
+        run: |
+          set -e
+          V=8.30.1
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz" | tar -xz gitleaks
+          ./gitleaks git --no-banner --redact --exit-code 1 .
