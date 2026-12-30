@@ -23,6 +23,9 @@ require APP_DIR . '/permisos.php';
 require APP_DIR . '/helpers.php';
 require APP_DIR . '/bitacora.php';
 require APP_DIR . '/acceso.php';
+require APP_DIR . '/dos_pasos.php';
+require APP_DIR . '/envios.php';
+require APP_DIR . '/excel.php';
 require APP_DIR . '/inventario.php';
 require APP_DIR . '/alertas.php';
 

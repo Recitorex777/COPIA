@@ -33,22 +33,27 @@ function pagina_login(string $metodo): void
     if ($metodo === 'POST') {
         $usuario = mb_substr(mb_strtolower(trim((string)($_POST['usuario'] ?? ''))), 0, 50);
         $pass = (string)($_POST['pass'] ?? '');
+        $usuario = strtr($usuario, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']); // el teclado del celular corrige "jose" a "José"
+        // Lo que no puede ser un usuario se cuenta aparte: así nadie llena desde aquí el contador de los 2 pasos ("2p:1").
+        if (!preg_match('/^[a-z0-9._-]{3,50}$/D', $usuario)) $usuario = '?';
         $fallos = anotar_intento($usuario);
         if ($fallos === null) {
             $error = 'Demasiados intentos. Espera 15 minutos.';
         } else {
-            $u = fila('SELECT id, pass_hash, sesion FROM usuarios WHERE usuario = ? AND activo = 1', [$usuario]);
+            $u = fila('SELECT id, usuario, pass_hash, rol, sesion FROM usuarios WHERE usuario = ? AND activo = 1', [$usuario]);
             // Si el usuario no existe se hace el mismo trabajo: el tiempo de respuesta no debe delatarlo.
             if (!$u) password_hash($pass, PASSWORD_DEFAULT);
             if ($u && password_verify($pass, $u['pass_hash'])) {
-                session_regenerate_id(true);
-                $_SESSION['uid'] = (int)$u['id'];
-                $_SESSION['sesion'] = (int)$u['sesion'];
                 olvidar_intentos($usuario);
                 if (password_needs_rehash($u['pass_hash'], PASSWORD_DEFAULT)) {
                     q('UPDATE usuarios SET pass_hash = ? WHERE id = ?', [password_hash($pass, PASSWORD_DEFAULT), $u['id']]);
                 }
-                q("INSERT INTO bitacora (usuario_id, usuario, accion, entidad, ip) VALUES (?, ?, 'entrar', 'sesion', ?)", [$u['id'], $usuario, ip_cliente()]);
+                if ($u['rol'] === 'admin') {
+                    session_regenerate_id(true);
+                    pedir_verificacion((int)$u['id'], (int)$u['sesion']);
+                    redirigir('?p=verificar');
+                }
+                abrir_sesion($u, false);
                 redirigir('?p=inicio');
             }
             if ($fallos === FALLOS_PERSONA) bitacora('bloqueo', 'sesion', null, FALLOS_PERSONA . ' contraseñas incorrectas seguidas', [], [], $usuario);
@@ -56,6 +61,87 @@ function pagina_login(string $metodo): void
         }
     }
     vista('login', ['error' => $error, 'titulo' => 'Entrar', 'sin_menu' => true]);
+}
+
+/** Segundo paso del acceso: pide el código o, la primera vez, enlaza la app de autenticación del celular. */
+function pagina_verificar(string $metodo): void
+{
+    $u = usuario_por_verificar();
+    if (!$u) {
+        if (usuario()) redirigir('?p=inicio');
+        flash('Escribe otra vez tu usuario y contraseña.', 'aviso');
+        redirigir('?p=login');
+    }
+    if (llave_2fa('secreto') === null) {
+        http_response_code(500);
+        vista('error', ['titulo' => 'Falta configurar los 2 pasos', 'sin_menu' => true,
+            'mensaje' => "Agrega 'llave_2fa' en config.php con al menos 32 caracteres al azar (viene explicada en config.example.php) y vuelve a entrar."]);
+        return;
+    }
+    $uid = (int)$u['id'];
+    $configurar = $_SESSION['verificar']['configurar'] || $u['totp_secreto'] === null;
+    if ($configurar && empty($_SESSION['verificar']['secreto'])) $_SESSION['verificar']['secreto'] = base64_encode(random_bytes(20));
+    $secreto = $configurar ? base64_decode($_SESSION['verificar']['secreto']) : '';
+    $error = null;
+    if ($metodo === 'POST') {
+        $texto = mb_substr((string)($_POST['codigo'] ?? ''), 0, 40);
+        $fallos = anotar_intento_codigo($uid);
+        if ($fallos === null) {
+            $error = 'Demasiados códigos incorrectos. Espera 15 minutos.';
+        } elseif ($configurar) {
+            $paso = paso_totp($secreto, preg_replace('/\s+/', '', $texto));
+            if ($paso !== null) {
+                $codigos = transaccion(function () use ($u, $uid, $secreto, $paso) {
+                    // Si alguien más lo enlazó mientras tanto, "sesion" ya cambió y aquí no se guarda nada.
+                    $ok = q('UPDATE usuarios SET totp_secreto = ?, totp_ultimo = ?, sesion = sesion + 1 WHERE id = ? AND sesion = ?', [cifrar_secreto($secreto, $uid), $paso, $uid, $u['sesion']])->rowCount();
+                    if (!$ok) return null;
+                    bitacora('activar_2p', 'usuario', $uid, $u['usuario'], [], [], $u['usuario']);
+                    return nuevos_codigos_respaldo($uid);
+                });
+                if (!$codigos) redirigir('?p=login');
+                q('DELETE FROM intentos_login WHERE usuario = ?', ["2p:$uid"]);
+                abrir_sesion(['sesion' => $u['sesion'] + 1] + $u, true);
+                $_SESSION['codigos_respaldo'] = $codigos;
+                redirigir('?p=codigos_respaldo');
+            }
+            $error = 'Ese código no es correcto. Escribe el que se ve ahora en tu app; si acaba de cambiar, usa el nuevo.';
+        } else {
+            try {
+                $con = gastar_codigo($uid, $texto);
+            } catch (RuntimeException $ex) {
+                vista('error', ['titulo' => 'No se puede verificar', 'mensaje' => $ex->getMessage(), 'sin_menu' => true]);
+                return;
+            }
+            if ($con) {
+                q('DELETE FROM intentos_login WHERE usuario = ?', ["2p:$uid"]);
+                abrir_sesion($u, true);
+                if ($con === 'respaldo') {
+                    $quedan = (int)valor('SELECT COUNT(*) FROM codigos_respaldo WHERE usuario_id = ?', [$uid]);
+                    bitacora('respaldo_2p', 'usuario', $uid, "{$u['usuario']} (quedan $quedan)", [], [], $u['usuario']);
+                    $_SESSION['con_respaldo'] = time() + 600; // para enlazar otro celular sin gastar un segundo código
+                    flash("Entraste con un código de respaldo; ya no sirve otra vez. Te quedan $quedan. Si cambiaste de celular, enlaza el nuevo aquí: en los próximos 10 minutos solo pide tu contraseña.", 'aviso');
+                    redirigir('?p=cuenta');
+                }
+                redirigir('?p=inicio');
+            }
+            $error = 'Código incorrecto o ya usado. Espera a que cambie en tu app y escribe el nuevo.';
+        }
+        if ($fallos === FALLOS_CODIGO) bitacora('bloqueo', 'sesion', null, FALLOS_CODIGO . ' códigos de 2 pasos incorrectos seguidos', [], [], $u['usuario']);
+    }
+    header('Cache-Control: no-store');
+    vista('verificar', ['titulo' => 'Verificación en 2 pasos', 'sin_menu' => true, 'error' => $error, 'configurar' => $configurar,
+        'uri' => $configurar ? uri_totp($secreto, $u['usuario']) : '', 'clave' => $configurar ? a_base32($secreto) : '']);
+}
+
+/** Muestra los códigos de respaldo recién creados hasta que la persona dice que ya los guardó. */
+function pagina_codigos_respaldo(string $metodo): void
+{
+    if ($metodo === 'POST' || empty($_SESSION['codigos_respaldo'])) {
+        unset($_SESSION['codigos_respaldo']);
+        redirigir('?p=inicio');
+    }
+    header('Cache-Control: no-store');
+    vista('codigos_respaldo', ['titulo' => 'Códigos de respaldo', 'sin_menu' => true, 'codigos' => $_SESSION['codigos_respaldo']]);
 }
 
 function pagina_salir(string $metodo): void
@@ -119,6 +205,8 @@ function filtros_inventario(): array
         case 'agotado': $where[] = 'p.es_kit = 0 AND p.stock <= 0'; break;
         case 'sin_upc': $where[] = "NOT EXISTS (SELECT 1 FROM codigos c WHERE c.producto_id = p.id)"; break;
         case 'kits': $where[] = 'p.es_kit = 1'; break;
+        case 'sin_medidas': $where[] = '(p.peso_kg IS NULL OR p.largo_cm IS NULL)'; break;
+        case 'sin_precio': if (puede('precios')) $where[] = 'p.precio IS NULL'; break;
     }
     return [implode(' AND ', $where), $par];
 }
@@ -126,6 +214,7 @@ function filtros_inventario(): array
 function orden_inventario(): string
 {
     $cols = ['marca' => 'p.marca', 'modelo' => 'p.modelo', 'sku' => 'p.sku', 'stock' => 'p.stock', 'min' => 'p.stock_min'];
+    if (puede('precios')) $cols['precio'] = "p.precio * IF(p.moneda = 'USD', " . number_format(tipo_cambio() ?? 1, 4, '.', '') . ', 1)';
     $o = $_GET['o'] ?? 'marca';
     $col = $cols[$o] ?? 'p.marca';
     $dir = ($_GET['d'] ?? 'a') === 'd' ? 'DESC' : 'ASC';
@@ -146,7 +235,7 @@ function pagina_inventario(string $metodo): void
     $total = (int)valor("SELECT COUNT(*) FROM productos p WHERE $where", $par);
     $offset = ($pag - 1) * $por_pagina;
     $rows = filas(
-        "SELECT p.id, p.marca, p.modelo, p.sku, p.stock, p.stock_min, p.es_kit,
+        "SELECT p.id, p.marca, p.modelo, p.sku, p.stock, p.stock_min, p.es_kit, p.precio, p.moneda,
                 (SELECT GROUP_CONCAT(c.codigo ORDER BY c.tipo SEPARATOR ', ') FROM codigos c WHERE c.producto_id = p.id) upc
            FROM productos p WHERE $where ORDER BY " . orden_inventario() . " LIMIT $por_pagina OFFSET $offset",
         $par
@@ -155,25 +244,151 @@ function pagina_inventario(string $metodo): void
     vista('inventario', compact('rows', 'total', 'pag', 'por_pagina', 'marcas') + ['titulo' => 'Inventario']);
 }
 
+/** Descarga el inventario que se está viendo (con sus filtros) en Excel o CSV. Los precios solo salen para quien puede verlos. */
 function pagina_exportar(string $metodo): void
 {
     exigir('exportar');
     [$where, $par] = filtros_inventario();
-    bitacora('exportar', 'inventario', null, 'CSV de inventario');
-    header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename="inventario-' . date('Y-m-d-Hi') . '.csv"');
-    $out = fopen('php://output', 'w');
-    fwrite($out, "\xEF\xBB\xBF");
-    fila_csv($out, ['Marca', 'Modelo', 'SKU', 'UPC', 'Stock', 'Stock minimo']);
-    $st = q("SELECT p.marca, p.modelo, p.sku,
-                (SELECT GROUP_CONCAT(c.codigo SEPARATOR ' ') FROM codigos c WHERE c.producto_id = p.id) upc,
-                p.stock, p.stock_min
-           FROM productos p WHERE $where ORDER BY " . orden_inventario(), $par);
-    while ($r = $st->fetch()) fila_csv($out, array_values($r));
+    $precios = puede('precios');
+    $excel = ($_GET['formato'] ?? '') === 'xlsx';
+    @set_time_limit(300);
+    // El resultado se lee del servidor poco a poco para no llenar la memoria. Mientras se lee no se puede hacer
+    // otra consulta: lo que necesitan los cálculos (ajustes y tarifas) se carga antes y queda guardado.
+    tipo_cambio();
+    $zona = $precios ? zona_habitual() : '';
+    db()->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
+    $st = q("SELECT p.*, (SELECT GROUP_CONCAT(c.codigo SEPARATOR ' ') FROM codigos c WHERE c.producto_id = p.id) upc
+               FROM productos p WHERE $where ORDER BY " . orden_inventario(), $par);
+    $nombre = 'inventario-' . date('Y-m-d-Hi');
+    if (!$excel) {
+        // Primero a un temporal: si la base falla a la mitad sale un error y no un archivo incompleto que parece bueno.
+        $out = tmpfile();
+        if (!$out) throw new RuntimeException('El servidor no dejó crear un archivo temporal para el CSV.');
+        fwrite($out, "\xEF\xBB\xBF");
+        fila_csv($out, array_merge(['Marca', 'Modelo', 'SKU', 'UPC', 'Stock', 'Stock minimo'], $precios ? ['Precio', 'Moneda'] : [], ['Peso kg', 'Largo cm', 'Ancho cm', 'Alto cm']));
+        while ($r = $st->fetch()) {
+            fila_csv($out, array_merge([$r['marca'], $r['modelo'], $r['sku'], $r['upc'], $r['stock'], $r['stock_min']],
+                $precios ? [$r['precio'], $r['precio'] === null ? '' : $r['moneda']] : [], [$r['peso_kg'], $r['largo_cm'], $r['ancho_cm'], $r['alto_cm']]));
+        }
+        $st->closeCursor();
+        db()->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
+        bitacora('exportar', 'inventario', null, 'CSV de inventario');
+        header('Content-Type: text/csv; charset=utf-8');
+        header("Content-Disposition: attachment; filename=\"$nombre.csv\"");
+        header('Content-Length: ' . fstat($out)['size']);
+        rewind($out);
+        fpassthru($out);
+        exit;
+    }
+    $columnas = array_merge(
+        [['Marca', 'texto', 18], ['Modelo', 'texto', 38], ['SKU', 'texto', 20], ['Código de barras', 'texto', 18], ['Tipo', 'texto', 10], ['Stock', 'entero', 9], ['Stock mínimo', 'entero', 14]],
+        $precios ? [['Precio', 'dinero', 13], ['Moneda', 'texto', 10], ['Precio en pesos', 'dinero', 16], ['Precio en dólares', 'dinero', 18], ['Valor del stock (pesos)', 'dinero', 22]] : [],
+        [['Peso (kg)', 'kilos', 11], ['Largo (cm)', 'medida', 11], ['Ancho (cm)', 'medida', 12], ['Alto (cm)', 'medida', 11], ['Peso volumétrico (kg)', 'kilos', 21], ['Peso que se cobra (kg)', 'kilos', 22]],
+        $precios ? [['Envío más barato (pesos)', 'dinero', 24], ['Paquetería', 'texto', 16], ['Envío al público (pesos)', 'dinero', 24]] : []
+    );
+    $t = ['productos' => 0, 'piezas' => 0, 'valor' => 0.0, 'sin_precio' => 0, 'sin_convertir' => 0, 'sin_medidas' => 0];
+    $renglones = (function () use ($st, $precios, $zona, &$t) {
+        while ($r = $st->fetch()) {
+            $kit = (bool)$r['es_kit'];
+            $m = en_monedas($r['precio'], $r['moneda']);
+            $w = peso_envio($r);
+            $envio = $w && $precios ? (costos_envio($w['cobrable'], $zona)[0] ?? null) : null;
+            $valor = $kit || $m['MXN'] === null ? null : round($m['MXN'] * max(0, (int)$r['stock']), 2);
+            $t['productos']++;
+            if (!$kit) $t['piezas'] += max(0, (int)$r['stock']);
+            $t['valor'] += $valor ?? 0;
+            if ($r['precio'] === null) $t['sin_precio']++;
+            elseif ($m['MXN'] === null) $t['sin_convertir']++;
+            if (!$w) $t['sin_medidas']++;
+            yield array_merge(
+                [$r['marca'], $r['modelo'], $r['sku'], $r['upc'], $kit ? 'Kit' : 'Producto', $kit ? null : (int)$r['stock'], $kit ? null : (int)$r['stock_min']],
+                $precios ? [$r['precio'], $r['precio'] === null ? null : $r['moneda'], $m['MXN'], $m['USD'], $valor] : [],
+                [$r['peso_kg'], $r['largo_cm'], $r['ancho_cm'], $r['alto_cm'], $w['volumetrico'] ?? null, $w['cobrable'] ?? null],
+                $precios ? [$envio['precio'] ?? null, $envio['paqueteria'] ?? null, $envio['publico'] ?? null] : []
+            );
+        }
+    })();
+    $hoja = hoja_xlsx($columnas, $renglones);
+    $st->closeCursor();
+    db()->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
+    $tc = tipo_cambio();
+    $resumen = [['Generado', date('d/m/Y H:i')], ['Productos', [$t['productos'], 'entero']], ['Piezas en stock', [$t['piezas'], 'entero']], ['Sin peso o medidas', [$t['sin_medidas'], 'entero']]];
+    if ($precios) {
+        array_push($resumen, ['Valor del stock (pesos)', [round($t['valor'], 2), 'dinero']], ['Valor del stock (dólares)', $tc ? [round($t['valor'] / $tc, 2), 'dinero'] : 'Falta el tipo de cambio'],
+            ['Productos sin precio', [$t['sin_precio'], 'entero']],
+            ['Pesos por dólar', $tc ? [$tc, 'cambio'] : 'Sin capturar'], ['Tipo de cambio capturado', $tc ? fecha_corta(ajuste_app('tipo_cambio_fecha')) : null]);
+        if ($t['sin_convertir']) $resumen[] = ['En dólares, no sumados por falta de tipo de cambio', [$t['sin_convertir'], 'entero']];
+    }
+    if ($precios && destinos_envio()) $resumen[] = ['Envío calculado a la zona', nombre_destino($zona)];
+    if ($precios) $resumen[] = ['Descuento sobre el envío al público (%)', [descuento_envio(), 'porcentaje']];
+    $resumen[] = ['Divisor del peso volumétrico', [divisor_volumetrico(), 'entero']];
+    $resumen = hoja_xlsx([['Dato', 'texto', 46], ['Valor', 'texto', 24]], $resumen);
+    bitacora('exportar', 'inventario', null, "Excel de inventario ({$t['productos']} productos)");
+    enviar_xlsx(['Inventario' => $hoja, 'Resumen' => $resumen], function (int $bytes) use ($nombre) {
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header("Content-Disposition: attachment; filename=\"$nombre.xlsx\"");
+        header("Content-Length: $bytes");
+        header('Cache-Control: no-store');
+    });
     exit;
 }
 
 /* ---------- Producto ---------- */
+
+/** Campos del formulario de producto que se revisan juntos. El precio solo cuenta para quien lo ve. */
+function grupos_producto(): array
+{
+    $g = ['SKU' => ['sku'], 'marca' => ['marca'], 'modelo' => ['modelo'], 'stock mínimo' => ['stock_min'], 'tipo (kit)' => ['es_kit'],
+          'precio' => ['precio', 'moneda'], 'peso' => ['peso_kg'], 'medidas' => array_keys(MEDIDAS)];
+    if (!puede('precios')) unset($g['precio']);
+    return $g;
+}
+
+/** Los campos del formulario tal como se muestran al editar. */
+function valores_producto(array $p): array
+{
+    $v = ['es_kit' => (string)(int)$p['es_kit']];
+    foreach (['sku', 'marca', 'modelo', 'stock_min', 'precio', 'moneda'] as $k) $v[$k] = (string)$p[$k];
+    foreach (['peso_kg', ...array_keys(MEDIDAS)] as $k) $v[$k] = sin_ceros($p[$k]);
+    return $v;
+}
+
+/** Lo que la persona veía al abrir la página, para saber qué cambió. Va en un campo oculto, sin el precio si no puede verlo. */
+function original_producto(array $p): string
+{
+    return json_encode(array_intersect_key(valores_producto($p), array_flip(array_merge(...array_values(grupos_producto())))), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+}
+
+/** El valor de un campo como quedaría guardado, para que "130" y "130.00" cuenten como lo mismo. */
+function campo_comparable(string $k, $v): string
+{
+    $v = trim((string)$v);
+    try {
+        if ($k === 'sku') return limpiar_codigo($v);
+        if ($k === 'stock_min') return (string)max(0, entero($v));
+        if ($k === 'precio') return (string)leer_precio($v);
+        if ($k === 'peso_kg') return sin_ceros(leer_decimal($v, 'Peso', 1000, 3));
+        if (isset(MEDIDAS[$k])) return sin_ceros(leer_decimal($v, MEDIDAS[$k], 1000, 1));
+    } catch (RuntimeException) { /* mal escrito: se compara tal cual y el guardado avisa */ }
+    return $v;
+}
+
+/** [campos que la persona no tocó, nombres de los que tocó y alguien más cambió a otra cosa]. Sin "original" válido todo cuenta como tocado. */
+function comparar_producto(array $post, ?array $p = null): array
+{
+    $original = json_decode((string)($post['original'] ?? ''), true);
+    $grupos = grupos_producto();
+    if (!is_array($original) || array_diff(array_merge(...array_values($grupos)), array_keys(array_filter($original, 'is_string')))) return [[], []];
+    $escrito = ['es_kit' => isset($post['es_kit']) ? '1' : '0'] + $post;
+    $ahora = $p ? valores_producto($p) : $original;
+    $igual = $choques = [];
+    foreach ($grupos as $nombre => $campos) {
+        $de = fn(array $x) => array_map(fn($k) => campo_comparable($k, $x[$k] ?? ''), $campos);
+        if ($de($escrito) === $de($original)) array_push($igual, ...$campos);
+        elseif ($de($ahora) !== $de($original) && $de($ahora) !== $de($escrito)) $choques[] = $nombre . ' (ahora: ' . (implode(' ', array_filter($de($ahora), 'strlen')) ?: 'vacío') . ')';
+    }
+    return [$igual, $choques];
+}
 
 function pagina_producto(string $metodo): void
 {
@@ -193,11 +408,20 @@ function pagina_producto(string $metodo): void
             db()->beginTransaction(); // el cambio y su anotación en la bitácora se guardan juntos
             switch ($accion) {
                 case 'guardar':
-                    $sku = limpiar_codigo($_POST['sku'] ?? '');
-                    if ($sku === '') throw new RuntimeException('El SKU es obligatorio.');
-                    $dup = valor('SELECT id FROM productos WHERE sku = ? AND id <> ?', [$sku, $id]);
-                    if ($dup) throw new RuntimeException('Ya existe otro producto con ese SKU.');
-                    $kit = isset($_POST['es_kit']) ? 1 : 0;
+                    if ($id) $p = fila('SELECT * FROM productos WHERE id = ? FOR UPDATE', [$id]);
+                    // Solo se guarda lo que la persona cambió: así una página abierta desde hace rato no regresa valores viejos.
+                    [$igual, $choques] = $id ? comparar_producto($_POST, $p) : [[], []];
+                    if ($choques) throw new RuntimeException('Alguien más cambió este producto mientras lo editabas: ' . implode(', ', $choques) . '. No se guardó nada. Si quieres dejar lo que escribiste, guarda otra vez.');
+                    $nuevos = [];
+                    if (!in_array('sku', $igual, true)) {
+                        $nuevos['sku'] = limpiar_codigo($_POST['sku'] ?? '');
+                        if ($nuevos['sku'] === '') throw new RuntimeException('El SKU es obligatorio.');
+                        if (valor('SELECT id FROM productos WHERE sku = ? AND id <> ?', [$nuevos['sku'], $id])) throw new RuntimeException('Ya existe otro producto con ese SKU.');
+                    }
+                    foreach (['marca', 'modelo'] as $k) if (!in_array($k, $igual, true)) $nuevos[$k] = trim($_POST[$k] ?? '');
+                    if (!in_array('stock_min', $igual, true)) $nuevos['stock_min'] = max(0, entero($_POST['stock_min'] ?? 0));
+                    $kit = in_array('es_kit', $igual, true) ? (int)$p['es_kit'] : (isset($_POST['es_kit']) ? 1 : 0);
+                    if (!in_array('es_kit', $igual, true)) $nuevos['es_kit'] = $kit;
                     if ($id && $kit && !$p['es_kit']) {
                         if ((int)$p['stock'] !== 0) throw new RuntimeException('Para convertirlo en kit su stock debe estar en 0 (tiene ' . (int)$p['stock'] . '). Haz un conteo en 0 primero.');
                         if (valor('SELECT 1 FROM kit_piezas WHERE pieza_id = ?', [$id])) throw new RuntimeException('Es pieza de otro kit; un kit no puede estar dentro de otro.');
@@ -205,18 +429,27 @@ function pagina_producto(string $metodo): void
                     if ($id && !$kit && $p['es_kit'] && valor('SELECT 1 FROM kit_piezas WHERE kit_id = ?', [$id])) {
                         throw new RuntimeException('Quita primero las piezas del kit para convertirlo en producto normal.');
                     }
-                    $datos = [$sku, trim($_POST['marca'] ?? ''), trim($_POST['modelo'] ?? ''), max(0, entero($_POST['stock_min'] ?? 0)), $kit];
-                    $nuevos = array_combine(['sku', 'marca', 'modelo', 'stock_min', 'es_kit'], $datos);
+                    if (!$id || isset($_POST['peso_kg'])) $nuevos += array_diff_key(leer_paquete($_POST), array_flip($igual));
+                    if (puede('precios') && (!$id || isset($_POST['precio'])) && !in_array('precio', $igual, true)) {
+                        $precio = leer_precio($_POST['precio'] ?? '');
+                        if ($precio === null && (!$id || $p['precio'] !== null)) throw new RuntimeException('Escribe el precio.');
+                        $moneda = (string)($_POST['moneda'] ?? 'MXN');
+                        if (!isset(MONEDAS[$moneda])) throw new RuntimeException('Moneda no válida.');
+                        $nuevos += ['precio' => $precio, 'moneda' => $moneda];
+                    }
+                    $campos = array_keys($nuevos); // nombres fijos escritos aquí arriba, nunca del formulario
                     if ($id) {
-                        bitacora('editar', 'producto', $id, "SKU {$p['sku']}", array_intersect_key($p, $nuevos), $nuevos);
-                        q('UPDATE productos SET sku=?, marca=?, modelo=?, stock_min=?, es_kit=? WHERE id=?', array_merge($datos, [$id]));
+                        if ($nuevos) {
+                            bitacora('editar', 'producto', $id, "SKU {$p['sku']}", array_intersect_key($p, $nuevos), $nuevos);
+                            q('UPDATE productos SET ' . implode(' = ?, ', $campos) . ' = ? WHERE id = ?', array_merge(array_values($nuevos), [$id]));
+                        }
                         flash('Producto guardado.');
                     } else {
-                        q('INSERT INTO productos (sku, marca, modelo, stock_min, es_kit, activo) VALUES (?,?,?,?,?,1)', $datos);
+                        q('INSERT INTO productos (' . implode(', ', $campos) . ', activo) VALUES (' . str_repeat('?,', count($campos)) . '1)', array_values($nuevos));
                         $id = (int)db()->lastInsertId();
                         $upc = normalizar_upc($_POST['upc'] ?? '');
                         if ($upc !== '') q("INSERT IGNORE INTO codigos (producto_id, codigo, tipo) VALUES (?,?,'upc')", [$id, $upc]);
-                        bitacora('crear', 'producto', $id, "SKU $sku", [], $nuevos + ($upc !== '' ? ['upc' => $upc] : []));
+                        bitacora('crear', 'producto', $id, "SKU {$nuevos['sku']}", [], $nuevos + ($upc !== '' ? ['upc' => $upc] : []));
                         $creado = true;
                         if (!$kit) $ini = entero($_POST['stock_inicial'] ?? 0);
                     }
@@ -287,9 +520,16 @@ function pagina_producto(string $metodo): void
             if ($ex instanceof PDOException) { error_log('producto: ' . $ex->getMessage()); $msg = 'No se pudo guardar. Revisa los datos e intenta otra vez.'; }
             else $msg = $ex->getMessage();
             flash($msg, 'error');
-            if (!$id) {
+            if ($accion === 'guardar') {
                 // Conserva lo que se escribió para no volver a capturarlo
-                $_SESSION['viejo_producto'] = array_intersect_key($_POST, array_flip(['marca', 'modelo', 'sku', 'upc', 'stock_inicial', 'stock_min', 'es_kit']));
+                $escrito = array_intersect_key($_POST, array_flip(['marca', 'modelo', 'sku', 'upc', 'stock_inicial', 'stock_min', 'es_kit',
+                    'precio', 'moneda', 'peso_kg', 'largo_cm', 'ancho_cm', 'alto_cm']));
+                if ($id) {
+                    // Al editar, solo lo que sí cambió: lo demás se muestra como está ahora en la base.
+                    $escrito['es_kit'] = isset($_POST['es_kit']) ? '1' : '0';
+                    $escrito = array_diff_key($escrito, array_flip(comparar_producto($_POST)[0]));
+                }
+                $_SESSION['viejo_producto'] = ['id' => $id] + $escrito;
             }
         }
         redirigir($id ? '?p=producto&id=' . $id : '?p=producto');
@@ -308,9 +548,10 @@ function pagina_producto(string $metodo): void
         $datos['alertas'] = filas("SELECT a.mensaje, a.creada, r.nombre regla FROM alertas a JOIN reglas_alerta r ON r.id = a.regla_id WHERE a.producto_id = ? AND a.estado = 'abierta' AND $w_rol", array_merge([$id], $par_rol));
     } else {
         $datos['nuevo_codigo'] = normalizar_upc($_GET['codigo'] ?? '');
-        $datos['viejo'] = $_SESSION['viejo_producto'] ?? [];
-        unset($_SESSION['viejo_producto']);
     }
+    $viejo = $_SESSION['viejo_producto'] ?? null;
+    $datos['viejo'] = $viejo && $viejo['id'] === $id ? $viejo : [];
+    unset($_SESSION['viejo_producto']);
     vista('producto', $datos);
 }
 
@@ -666,6 +907,133 @@ function pagina_historial(string $metodo): void
     vista('historial', compact('rows', 'usuarios', 'desde', 'hasta', 'chequeos') + ['titulo' => 'Historial de movimientos']);
 }
 
+/* ---------- Precios y envíos ---------- */
+
+function pagina_precios(string $metodo): void
+{
+    exigir('precios');
+    if ($metodo === 'POST') {
+        try {
+            transaccion(function () {
+                switch ($_POST['accion'] ?? '') {
+                    case 'tipo_cambio':
+                        $v = leer_decimal($_POST['tipo_cambio'] ?? '', 'Tipo de cambio', 1000, 4);
+                        if ($v === null || (float)$v < 1) throw new RuntimeException('Escribe cuántos pesos cuesta un dólar, por ejemplo 18.50.');
+                        $antes = ajuste_app('tipo_cambio');
+                        foreach (['tipo_cambio' => $v, 'tipo_cambio_fecha' => date('Y-m-d H:i:s'), 'tipo_cambio_por' => usuario()['nombre']] as $k => $x) q('REPLACE INTO ajustes_app (clave, valor) VALUES (?,?)', [$k, $x]);
+                        bitacora('editar', 'tipo_cambio', null, 'Pesos por dólar', ['tipo_cambio' => $antes], ['tipo_cambio' => $v]);
+                        flash('Tipo de cambio guardado: 1 dólar = ' . sin_ceros($v) . ' pesos.');
+                        break;
+                    case 'divisor':
+                        $v = entero($_POST['divisor'] ?? 0);
+                        if ($v < 1000 || $v > 10000) throw new RuntimeException('El divisor debe estar entre 1,000 y 10,000. Lo más común es 5,000.');
+                        $antes = divisor_volumetrico();
+                        q('REPLACE INTO ajustes_app (clave, valor) VALUES (?,?)', ['divisor_volumetrico', $v]);
+                        bitacora('editar', 'envio', null, 'Divisor del peso volumétrico', ['divisor' => $antes], ['divisor' => $v]);
+                        flash('Divisor guardado.');
+                        break;
+                    case 'descuento':
+                        $t = str_replace(',', '.', trim((string)($_POST['descuento'] ?? ''), " \t%"));
+                        if (!preg_match('/^\d{1,2}(\.\d{1,2})?$/D', $t) || (float)$t > 90) throw new RuntimeException('El descuento debe ser un número entre 0 y 90.');
+                        $v = number_format((float)$t, 2, '.', '');
+                        $antes = number_format(descuento_envio(), 2, '.', '');
+                        q('REPLACE INTO ajustes_app (clave, valor) VALUES (?,?)', ['descuento_envio', $v]);
+                        bitacora('editar', 'envio', null, 'Descuento sobre el envío al público (%)', ['descuento' => $antes], ['descuento' => $v]);
+                        flash('Descuento guardado: ' . sin_ceros($v) . '% menos que al público.');
+                        break;
+                    case 'tarifa':
+                        $paq = limpiar_nombre($_POST['paqueteria'] ?? '');
+                        $zona = limpiar_nombre($_POST['zona'] ?? '');
+                        if ($paq === '' || mb_strlen($paq) > 60) throw new RuntimeException('Escribe el nombre de la paquetería (máximo 60 letras).');
+                        if (mb_strlen($zona) > 60) throw new RuntimeException('El nombre de la zona puede tener máximo 60 letras.');
+                        if (in_array(mb_strtolower($zona), ['todas', 'todas las zonas'], true)) $zona = '';
+                        $kg = leer_decimal($_POST['hasta_kg'] ?? '', 'Hasta cuántos kilos', 1000, 3);
+                        $precio = leer_decimal($_POST['costo'] ?? '', 'Precio al público', 999999.99, 2);
+                        if ($kg === null || $precio === null) throw new RuntimeException('Escribe hasta cuántos kilos y el precio al público.');
+                        // "dhl" y "DHL" son la misma, y "norte" y "Norte" también: se usa el nombre como ya estaba escrito
+                        $paq = valor('SELECT paqueteria FROM tarifas_envio WHERE paqueteria = ? LIMIT 1', [$paq]) ?? $paq;
+                        if ($zona !== '') $zona = valor('SELECT zona FROM tarifas_envio WHERE zona = ? LIMIT 1', [$zona]) ?? $zona;
+                        $en_uso = zona_habitual();
+                        $habia = valor('SELECT precio FROM tarifas_envio WHERE paqueteria = ? AND zona = ? AND hasta_kg = ? FOR UPDATE', [$paq, $zona, $kg]);
+                        q('INSERT INTO tarifas_envio (paqueteria, zona, hasta_kg, precio) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE precio = VALUES(precio)', [$paq, $zona, $kg, $precio]);
+                        $nombre = nombre_tarifa($paq, $zona) . ' hasta ' . sin_ceros($kg) . ' kg';
+                        bitacora($habia === null ? 'crear' : 'editar', 'envio', null, $nombre, $habia === null ? [] : ['precio' => $habia], ['precio' => $precio]);
+                        // La paquetería y la zona se quedan puestas para capturar el siguiente peso
+                        $_SESSION['tarifa_form'] = ['ok' => true, 'paqueteria' => $paq, 'zona' => $zona,
+                            'mensaje' => ($habia === null ? 'Tarifa agregada: ' : 'Tarifa actualizada, ya había una: ') . "$nombre, " . dinero($precio) . ' al público.' . fijar_zona_habitual($en_uso)];
+                        break;
+                    case 'zona_habitual':
+                        $v = $_POST['zona'] ?? null;
+                        if (!in_array($v, destinos_envio(), true)) throw new RuntimeException('Esa zona ya no tiene tarifas. Elige otra.');
+                        $antes = zona_habitual();
+                        q('REPLACE INTO ajustes_app (clave, valor) VALUES (?,?)', ['zona_envio', $v]);
+                        bitacora('editar', 'envio', null, 'Zona habitual de envío', ['zona' => $antes], ['zona' => $v]);
+                        flash('Zona habitual guardada: ' . nombre_destino($v) . '.');
+                        break;
+                    case 'quitar_tarifa':
+                        $t = fila('SELECT * FROM tarifas_envio WHERE id = ? FOR UPDATE', [entero($_POST['id'] ?? 0)]);
+                        if (!$t) throw new RuntimeException('Esa tarifa ya no existe.');
+                        $en_uso = zona_habitual();
+                        q('DELETE FROM tarifas_envio WHERE id = ?', [$t['id']]);
+                        bitacora('borrar', 'envio', null, nombre_tarifa($t['paqueteria'], $t['zona']) . ' hasta ' . sin_ceros($t['hasta_kg']) . ' kg', ['precio' => $t['precio']]);
+                        flash('Tarifa quitada.' . fijar_zona_habitual($en_uso));
+                        break;
+                }
+            });
+        } catch (Throwable $ex) {
+            if ($ex instanceof PDOException) error_log('precios: ' . $ex->getMessage());
+            $msg = $ex instanceof PDOException ? 'No se pudo guardar. Revisa los datos e intenta otra vez.' : $ex->getMessage();
+            if (($_POST['accion'] ?? '') === 'tarifa') {
+                $_SESSION['tarifa_form'] = ['ok' => false, 'mensaje' => $msg]; // junto al formulario y con lo que se había escrito
+                foreach (['paqueteria', 'zona', 'hasta_kg', 'costo'] as $k) $_SESSION['tarifa_form'][$k] = mb_substr(mb_scrub((string)($_POST[$k] ?? '')), 0, 100);
+            } else flash($msg, 'error');
+        }
+        redirigir('?p=precios' . (($_POST['accion'] ?? '') === 'tarifa' ? '#tarifas' : ''));
+    }
+    $tarifa_form = $_SESSION['tarifa_form'] ?? null;
+    unset($_SESSION['tarifa_form']);
+    // Calculadora: va por GET, no guarda nada
+    $calculo = $error_calculo = null;
+    if (isset($_GET['peso_kg'])) {
+        try {
+            $paquete = leer_paquete($_GET);
+            $calculo = peso_envio($paquete);
+            if (!$calculo) throw new RuntimeException('Escribe el peso y las tres medidas.');
+        } catch (RuntimeException $ex) {
+            $error_calculo = $ex->getMessage();
+        }
+    }
+    vista('precios', ['titulo' => 'Precios y envíos', 'tarifas' => tarifas_envio(), 'tarifa_form' => $tarifa_form, 'calculo' => $calculo, 'error_calculo' => $error_calculo,
+        'sin_precio' => (int)valor('SELECT COUNT(*) FROM productos WHERE activo = 1 AND precio IS NULL'),
+        'sin_medidas' => (int)valor('SELECT COUNT(*) FROM productos WHERE activo = 1 AND (peso_kg IS NULL OR largo_cm IS NULL)'),
+        'cambios' => filas("SELECT usuario, cambios, creado FROM bitacora WHERE entidad = 'tipo_cambio' ORDER BY id DESC LIMIT 5")]);
+}
+
+/** Envío al instante: el formulario lo pide mientras se escriben el peso y las medidas. No guarda nada. */
+function pagina_api_envio(string $metodo): void
+{
+    exigir('ver');
+    $datos = [];
+    foreach (['peso_kg', ...array_keys(MEDIDAS)] as $k) $datos[$k] = trim((string)($_GET[$k] ?? ''));
+    header('Cache-Control: no-store');
+    try {
+        // Primero cada campo por separado: un dato mal escrito se avisa aunque falten los demás.
+        foreach ($datos as $k => $v) {
+            if (preg_match('/^0*[.,]?0*$/D', $v)) $datos[$k] = ''; // va empezando a escribir "0.5"
+            else leer_decimal($v, MEDIDAS[$k] ?? 'Peso', 1000, $k === 'peso_kg' ? 3 : 1);
+        }
+        if (in_array('', $datos, true)) json_respuesta(['html' => '<p class="ayuda">' . FALTA_PAQUETE . '</p>']);
+        $w = peso_envio(leer_paquete($datos));
+        // La página pudo quedarse abierta con una zona que alguien ya quitó: mejor avisar que dar el precio de otra.
+        if (puede('precios') && isset($_GET['zona_envio']) && zona_elegida() !== $_GET['zona_envio']) throw new RuntimeException('Esa zona ya no tiene tarifas. Recarga la página para elegir otra.');
+    } catch (RuntimeException $ex) {
+        json_respuesta(['html' => '<p class="ayuda ayuda-error">' . e($ex->getMessage()) . '</p>']);
+    }
+    ob_start();
+    require APP_DIR . '/views/_costos.php';
+    json_respuesta(['html' => ob_get_clean()]);
+}
+
 /* ---------- Bitácora ---------- */
 
 function pagina_bitacora(string $metodo): void
@@ -697,6 +1065,12 @@ const ALIAS_COLUMNAS = [
     'upc' => ['upc', 'codigo de barras', 'código de barras', 'codigo barras', 'ean', 'barcode'],
     'stock' => ['stock', 'existencia', 'existencias', 'cantidad', 'unid', 'unidades', 'piezas'],
     'stock_min' => ['stock minimo', 'stock mínimo', 'minimo', 'mínimo', 'minimo exis', 'minimo existencias', 'stock_min'],
+    'precio' => ['precio', 'precio de venta', 'price'],
+    'moneda' => ['moneda', 'currency'],
+    'peso_kg' => ['peso', 'peso kg', 'peso (kg)', 'peso_kg'],
+    'largo_cm' => ['largo', 'largo cm', 'largo (cm)', 'largo_cm'],
+    'ancho_cm' => ['ancho', 'ancho cm', 'ancho (cm)', 'ancho_cm'],
+    'alto_cm' => ['alto', 'alto cm', 'alto (cm)', 'alto_cm'],
 ];
 
 function detectar_columnas(array $encabezados): array
@@ -712,6 +1086,27 @@ function detectar_columnas(array $encabezados): array
     return $mapa;
 }
 
+/** Precio, moneda, peso y medidas de un renglón. Lo que no se entiende se avisa y no se cambia; una celda vacía tampoco borra nada. */
+function extras_csv(callable $get, callable $avisar): array
+{
+    $r = [];
+    try {
+        $moneda = mb_strtolower($get('moneda'));
+        $usd = in_array($moneda, ['usd', 'us$', 'dolar', 'dólar', 'dolares', 'dólares', 'dlls'], true);
+        if ($moneda !== '' && !$usd && !in_array($moneda, ['mxn', 'mx$', '$', 'peso', 'pesos', 'mn', 'm.n.'], true)) throw new RuntimeException("la moneda \"$moneda\" no es MXN ni USD.");
+        $precio = leer_precio($get('precio'));
+        if ($precio !== null) $r = ['precio' => $precio, 'moneda' => $usd ? 'USD' : 'MXN']; // sin moneda = pesos, como dice la pantalla
+    } catch (RuntimeException $ex) {
+        $avisar($ex->getMessage() . ' No se cambió el precio.');
+    }
+    try {
+        $r += array_filter(leer_paquete(['peso_kg' => $get('peso_kg'), 'largo_cm' => $get('largo_cm'), 'ancho_cm' => $get('ancho_cm'), 'alto_cm' => $get('alto_cm')]), fn($v) => $v !== null);
+    } catch (RuntimeException $ex) {
+        $avisar($ex->getMessage() . ' No se cambiaron el peso ni las medidas.');
+    }
+    return $r;
+}
+
 function importar_csv(string $archivo, bool $actualizar_stock, int $usuario_id): array
 {
     $fh = fopen($archivo, 'r');
@@ -725,7 +1120,7 @@ function importar_csv(string $archivo, bool $actualizar_stock, int $usuario_id):
     $mapa = detectar_columnas($enc);
     if (!isset($mapa['sku']) && !isset($mapa['upc'])) throw new RuntimeException('No encontré la columna SKU ni UPC en la primera fila.');
 
-    $res = ['nuevos' => 0, 'actualizados' => 0, 'ajustes' => 0, 'omitidos' => 0, 'avisos' => []];
+    $res = ['nuevos' => 0, 'actualizados' => 0, 'ajustes' => 0, 'omitidos' => 0, 'sin_precio' => 0, 'avisos' => []];
     $pdo = db();
     $pdo->beginTransaction();
     $fila_n = 1;
@@ -746,22 +1141,26 @@ function importar_csv(string $archivo, bool $actualizar_stock, int $usuario_id):
             $modelo = mb_substr($get('modelo'), 0, 255);
             $min = isset($mapa['stock_min']) ? max(0, entero($get('stock_min'))) : null;
             $stock_txt = $get('stock');
+            $extras = extras_csv($get, function (string $m) use (&$res, $fila_n, $sku) { if (count($res['avisos']) < 200) $res['avisos'][] = "Fila $fila_n ($sku): $m"; });
 
-            $p = fila('SELECT id, sku, marca, modelo, stock_min FROM productos WHERE sku = ?', [$sku]);
+            $p = fila('SELECT * FROM productos WHERE sku = ?', [$sku]);
             if ($p) {
                 $sets = []; $par = [];
                 if ($marca !== '') { $sets[] = 'marca = ?'; $par[] = $marca; }
                 if ($modelo !== '') { $sets[] = 'modelo = ?'; $par[] = $modelo; }
                 if ($min !== null) { $sets[] = 'stock_min = ?'; $par[] = $min; }
+                foreach ($extras as $k => $v) { $sets[] = "$k = ?"; $par[] = $v; }
                 if ($sets) {
                     q('UPDATE productos SET ' . implode(', ', $sets) . ' WHERE id = ?', array_merge($par, [$p['id']]));
-                    $nuevos = array_filter(['marca' => $marca, 'modelo' => $modelo], fn($v) => $v !== '') + ($min !== null ? ['stock_min' => $min] : []);
+                    $nuevos = array_filter(['marca' => $marca, 'modelo' => $modelo], fn($v) => $v !== '') + ($min !== null ? ['stock_min' => $min] : []) + $extras;
                     bitacora('editar', 'producto', (int)$p['id'], "SKU {$p['sku']} (importación)", array_intersect_key($p, $nuevos), $nuevos);
                 }
                 $pid = (int)$p['id'];
                 $res['actualizados']++;
             } else {
-                q('INSERT INTO productos (sku, marca, modelo, stock_min) VALUES (?,?,?,?)', [$sku, $marca, $modelo, $min ?? 0]);
+                $nuevo_p = ['sku' => $sku, 'marca' => $marca, 'modelo' => $modelo, 'stock_min' => $min ?? 0] + $extras;
+                q('INSERT INTO productos (' . implode(', ', array_keys($nuevo_p)) . ') VALUES (' . rtrim(str_repeat('?,', count($nuevo_p)), ',') . ')', array_values($nuevo_p));
+                if (!isset($extras['precio'])) $res['sin_precio']++;
                 $pid = (int)$pdo->lastInsertId();
                 $res['nuevos']++;
             }
@@ -833,6 +1232,18 @@ function pagina_usuarios(string $metodo): void
     if ($metodo === 'POST') {
         try {
             $id = entero($_POST['id'] ?? 0);
+            if (($_POST['accion'] ?? '') === 'restablecer_2p') {
+                if ($id === (int)usuario()['id']) throw new RuntimeException('Para cambiar tu propio celular entra a Mi cuenta.');
+                transaccion(function () use ($id) {
+                    $x = fila('SELECT usuario FROM usuarios WHERE id = ? AND totp_secreto IS NOT NULL FOR UPDATE', [$id]);
+                    if (!$x) throw new RuntimeException('Ese usuario no tiene la verificación en 2 pasos activada.');
+                    q('UPDATE usuarios SET totp_secreto = NULL, sesion = sesion + 1 WHERE id = ?', [$id]);
+                    q('DELETE FROM codigos_respaldo WHERE usuario_id = ?', [$id]);
+                    bitacora('quitar_2p', 'usuario', $id, $x['usuario']);
+                });
+                flash('Listo. La próxima vez que entre va a enlazar su celular de nuevo.');
+                redirigir('?p=usuarios');
+            }
             $nombre = trim((string)($_POST['nombre'] ?? ''));
             $usr = mb_strtolower(trim((string)($_POST['usuario'] ?? '')));
             $rol = (string)($_POST['rol'] ?? '');
@@ -868,13 +1279,46 @@ function pagina_usuarios(string $metodo): void
         redirigir('?p=usuarios');
     }
     $editar = !empty($_GET['id']) ? fila('SELECT * FROM usuarios WHERE id = ?', [entero($_GET['id'])]) : null;
-    $rows = filas('SELECT id, nombre, usuario, email, rol, activo, creado FROM usuarios ORDER BY activo DESC, nombre');
+    $rows = filas('SELECT id, nombre, usuario, email, rol, activo, creado, totp_secreto IS NOT NULL dos_pasos FROM usuarios ORDER BY activo DESC, nombre');
     vista('usuarios', compact('rows', 'editar') + ['titulo' => 'Usuarios']);
+}
+
+/** Enlazar otro celular o crear códigos de respaldo: pide otra vez la contraseña y un código. */
+function cuenta_dos_pasos(array $u, string $accion): void
+{
+    $uid = (int)$u['id'];
+    $yo = fila('SELECT pass_hash, sesion FROM usuarios WHERE id = ?', [$uid]);
+    try {
+        if (anotar_intento_codigo($uid) === null) throw new RuntimeException('Demasiados intentos. Espera 15 minutos.');
+        // Primero la contraseña: un código correcto con la contraseña mal no se gasta.
+        $sin_codigo = $accion === 'cambiar_celular' && entro_con_respaldo();
+        if (!password_verify((string)($_POST['actual'] ?? ''), $yo['pass_hash']) || (!$sin_codigo && !gastar_codigo($uid, mb_substr((string)($_POST['codigo'] ?? ''), 0, 40)))) {
+            throw new RuntimeException('La contraseña o el código no son correctos. Si acabas de usar ese código, espera el siguiente.');
+        }
+    } catch (RuntimeException $ex) {
+        flash($ex->getMessage(), 'error');
+        redirigir('?p=cuenta');
+    }
+    q('DELETE FROM intentos_login WHERE usuario = ?', ["2p:$uid"]);
+    if ($accion === 'cambiar_celular') {
+        // El celular anterior sigue sirviendo hasta que el nuevo quede enlazado.
+        pedir_verificacion($uid, (int)$yo['sesion'], true);
+        redirigir('?p=verificar');
+    }
+    $_SESSION['codigos_respaldo'] = transaccion(function () use ($uid, $u) {
+        bitacora('codigos_2p', 'usuario', $uid, $u['usuario']);
+        return nuevos_codigos_respaldo($uid);
+    });
+    redirigir('?p=codigos_respaldo');
 }
 
 function pagina_cuenta(string $metodo): void
 {
     $u = usuario();
+    if ($metodo === 'POST' && in_array($_POST['accion'] ?? '', ['cambiar_celular', 'nuevos_codigos'], true)) {
+        if ($u['rol'] !== 'admin') redirigir('?p=cuenta');
+        cuenta_dos_pasos($u, $_POST['accion']);
+    }
     if ($metodo === 'POST') {
         $h = valor('SELECT pass_hash FROM usuarios WHERE id = ?', [$u['id']]);
         $nueva = (string)($_POST['nueva'] ?? '');
@@ -891,5 +1335,5 @@ function pagina_cuenta(string $metodo): void
         }
         redirigir('?p=cuenta');
     }
-    vista('cuenta', ['titulo' => 'Mi cuenta']);
+    vista('cuenta', ['titulo' => 'Mi cuenta', 'respaldos' => $u['rol'] === 'admin' ? (int)valor('SELECT COUNT(*) FROM codigos_respaldo WHERE usuario_id = ?', [$u['id']]) : null]);
 }

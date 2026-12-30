@@ -20,6 +20,10 @@ return [
     // Pon una cadena larga y aleatoria.
     'cron_llave' => 'CAMBIAR-POR-UNA-CADENA-LARGA-ALEATORIA',
 
+    // Cifra la verificación en 2 pasos de los administradores. Al menos 32 caracteres al azar.
+    // Guárdala: si se pierde o cambia, los administradores ya enlazados no pueden entrar (ver LEEME.md).
+    'llave_2fa' => 'CAMBIAR-POR-OTRA-CADENA-LARGA-ALEATORIA',
+
     'zona_horaria' => 'America/Chihuahua',
 
     // true solo mientras pruebas en tu computadora (muestra errores en pantalla).

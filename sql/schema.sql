@@ -12,7 +12,18 @@ CREATE TABLE usuarios (
   rol ENUM('admin','compras','bodega','paqueteria') NOT NULL,
   activo TINYINT(1) NOT NULL DEFAULT 1,
   sesion INT UNSIGNED NOT NULL DEFAULT 1,  -- al subirlo se cierran las sesiones abiertas
+  totp_secreto VARCHAR(255) NULL,          -- verificación en 2 pasos, cifrado con llave_2fa de config.php
+  totp_ultimo BIGINT UNSIGNED NOT NULL DEFAULT 0,  -- último código usado: no se acepta dos veces
   creado DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Códigos de respaldo de la verificación en 2 pasos (solo su huella). Cada uno sirve una vez y se borra.
+CREATE TABLE codigos_respaldo (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  usuario_id INT UNSIGNED NOT NULL,
+  huella CHAR(64) NOT NULL,
+  UNIQUE KEY usuario_huella (usuario_id, huella),
+  FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE intentos_login (
@@ -32,6 +43,12 @@ CREATE TABLE productos (
   modelo VARCHAR(255) NOT NULL DEFAULT '',
   stock INT NOT NULL DEFAULT 0,
   stock_min INT NOT NULL DEFAULT 0,
+  precio DECIMAL(12,2) NULL,               -- NULL = todavía sin precio
+  moneda ENUM('MXN','USD') NOT NULL DEFAULT 'MXN',
+  peso_kg DECIMAL(8,3) NULL,               -- peso y medidas del paquete, para calcular el envío
+  largo_cm DECIMAL(6,1) NULL,
+  ancho_cm DECIMAL(6,1) NULL,
+  alto_cm DECIMAL(6,1) NULL,
   es_kit TINYINT(1) NOT NULL DEFAULT 0,
   activo TINYINT(1) NOT NULL DEFAULT 1,
   creado DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -146,6 +163,18 @@ CREATE TABLE alertas (
   INDEX (regla_id, producto_id, estado),
   FOREIGN KEY (regla_id) REFERENCES reglas_alerta(id) ON DELETE CASCADE,
   FOREIGN KEY (producto_id) REFERENCES productos(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Precio al público de cada paquetería (en pesos) hasta cierto peso. Se captura a mano en Precios y envíos;
+-- la app le baja el porcentaje de ajustes_app 'descuento_envio' (10 si no está).
+-- zona = destino, con el nombre que ustedes le pongan; vacía vale para cualquier destino.
+CREATE TABLE tarifas_envio (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  paqueteria VARCHAR(60) NOT NULL,
+  zona VARCHAR(60) NOT NULL DEFAULT '',
+  hasta_kg DECIMAL(8,3) NOT NULL,
+  precio DECIMAL(12,2) NOT NULL,
+  UNIQUE KEY paqueteria_zona_kg (paqueteria, zona, hasta_kg)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE ajustes_app (

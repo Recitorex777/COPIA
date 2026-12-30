@@ -10,6 +10,7 @@ if ($u) {
     $principal['inventario'] = 'Inventario';
     if (puede('alertas')) $principal['alertas'] = 'Alertas';
     if (puede('historial')) $principal['historial'] = 'Historial';
+    if (puede('precios')) $secundario['precios'] = 'Precios y envíos';
     if (puede('sugeridos')) $secundario['sugeridos'] = 'Mínimos sugeridos';
     if (puede('importar')) $secundario['importar'] = 'Importar';
     if (puede('usuarios')) $secundario['usuarios'] = 'Usuarios';
@@ -20,7 +21,7 @@ $movil = array_intersect_key($principal, array_flip(['inicio', 'inventario', 'es
 $en_mas = array_diff_key($principal + $secundario, $movil);
 $n_alertas = $u && puede('alertas') ? contar_alertas_abiertas() : 0;
 $iniciales = $u ? mb_strtoupper(implode('', array_map(fn($w) => mb_substr($w, 0, 1), array_slice(preg_split('/\s+/', trim($u['nombre'])), 0, 2)))) : '';
-$v = '5';
+$v = '8';
 ?><!DOCTYPE html>
 <html lang="es">
 <head>

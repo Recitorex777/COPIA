@@ -4,12 +4,14 @@ declare(strict_types=1);
 const ACCIONES_BITACORA = [
     'crear' => 'Creó', 'editar' => 'Editó', 'baja' => 'Dio de baja', 'reactivar' => 'Reactivó', 'borrar' => 'Borró',
     'clave' => 'Cambió contraseña', 'atender' => 'Atendió', 'importar' => 'Importó', 'exportar' => 'Exportó',
-    'entrar' => 'Entró', 'bloqueo' => 'Acceso bloqueado',
+    'entrar' => 'Entró', 'bloqueo' => 'Acceso bloqueado', 'activar_2p' => 'Activó 2 pasos', 'quitar_2p' => 'Restableció 2 pasos',
+    'respaldo_2p' => 'Usó código de respaldo', 'codigos_2p' => 'Creó códigos de respaldo',
 ];
 
 const ENTIDADES_BITACORA = [
     'producto' => 'Producto', 'codigo' => 'Código', 'kit' => 'Kit', 'usuario' => 'Usuario', 'regla' => 'Regla de alerta',
     'alerta' => 'Alerta', 'ajustes' => 'Ajustes de cálculo', 'inventario' => 'Inventario', 'historial' => 'Historial', 'sesion' => 'Sesión',
+    'tipo_cambio' => 'Tipo de cambio', 'envio' => 'Tarifas de envío',
 ];
 
 /**

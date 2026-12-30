@@ -1,5 +1,6 @@
 <?php
 $f = $_GET['f'] ?? '';
+$precios = puede('precios');
 $orden = function (string $col, string $txt): string {
     $act = ($_GET['o'] ?? 'marca') === $col;
     $d = $act && ($_GET['d'] ?? 'a') === 'a' ? 'd' : 'a';
@@ -13,7 +14,7 @@ $paginas = max(1, (int)ceil($total / $por_pagina));
     <h1>Inventario <span class="cuenta"><?= number_format($total) ?></span></h1>
   </div>
   <div class="acciones">
-    <?php if (puede('exportar')): ?><a class="btn" href="<?= e(url_pagina(['p' => 'exportar', 'pag' => null])) ?>"><?= icono('descargar') ?> CSV</a><?php endif; ?>
+    <?php if (puede('exportar')): ?><a class="btn" data-exportar href="<?= e(url_pagina(['p' => 'exportar', 'formato' => 'xlsx', 'pag' => null])) ?>"><?= icono('descargar') ?> Excel</a><a class="btn" data-exportar href="<?= e(url_pagina(['p' => 'exportar', 'pag' => null])) ?>"><?= icono('descargar') ?> CSV</a><?php endif; ?>
     <?php if (puede('editar_producto')): ?><a class="btn btn-primario" href="?p=producto"><?= icono('mas') ?> Nuevo producto</a><?php endif; ?>
   </div>
 </div>
@@ -30,7 +31,7 @@ $paginas = max(1, (int)ceil($total / $por_pagina));
   </select>
 </form>
 <div class="chips">
-  <?php foreach (['' => 'Todos', 'minimo' => 'En stock mínimo', 'agotado' => 'Agotados', 'sin_upc' => 'Sin código de barras', 'kits' => 'Kits', 'baja' => 'Dados de baja'] as $k => $t): ?>
+  <?php foreach (['' => 'Todos', 'minimo' => 'En stock mínimo', 'agotado' => 'Agotados', 'sin_upc' => 'Sin código de barras'] + ($precios ? ['sin_precio' => 'Sin precio'] : []) + ['sin_medidas' => 'Sin peso o medidas', 'kits' => 'Kits', 'baja' => 'Dados de baja'] as $k => $t): ?>
     <a class="chip <?= $f === $k ? 'chip-activo' : '' ?>" href="<?= e(url_pagina(['f' => $k, 'pag' => null])) ?>"><?= e($t) ?></a>
   <?php endforeach; ?>
 </div>
@@ -47,11 +48,12 @@ $paginas = max(1, (int)ceil($total / $por_pagina));
     <th><?= $orden('modelo', 'Producto') ?></th>
     <th><?= $orden('sku', 'SKU') ?></th>
     <th>Código de barras</th>
+    <?php if ($precios): ?><th class="num"><?= $orden('precio', 'Precio') ?></th><?php endif; ?>
     <th class="num"><?= $orden('min', 'Mínimo') ?></th>
     <th class="num"><?= $orden('stock', 'Stock') ?></th>
   </tr></thead>
   <tbody>
-  <?php if (!$rows): ?><tr><td colspan="5" class="vacio"><?= ($_GET['q'] ?? '') !== '' ? 'No encontré productos con «' . e($_GET['q']) . '».' : 'No hay productos con ese filtro.' ?></td></tr><?php endif; ?>
+  <?php if (!$rows): ?><tr><td colspan="<?= $precios ? 6 : 5 ?>" class="vacio"><?= ($_GET['q'] ?? '') !== '' ? 'No encontré productos con «' . e($_GET['q']) . '».' : 'No hay productos con ese filtro.' ?></td></tr><?php endif; ?>
   <?php foreach ($rows as $r):
       $st = (int)$r['stock'];
       $clase = $r['es_kit'] ? '' : ($st <= 0 ? 'stock-rojo' : (((int)$r['stock_min'] > 0 && $st <= (int)$r['stock_min']) ? 'stock-ambar' : '')); ?>
@@ -59,6 +61,7 @@ $paginas = max(1, (int)ceil($total / $por_pagina));
       <td data-col="producto"><span class="producto-celda"><a href="?p=producto&id=<?= (int)$r['id'] ?>"><strong><?= e($r['modelo']) ?></strong></a><span class="sutil"><?= e($r['marca']) ?><?= $r['es_kit'] ? ' · Kit' : '' ?></span></span></td>
       <td data-col="sku" class="mono"><?= e($r['sku']) ?></td>
       <td data-col="extra" class="mono sutil"><?= e($r['upc']) ?></td>
+      <?php if ($precios): ?><td data-col="precio" class="num"><?= $r['precio'] === null ? '<span class="sutil">Sin precio</span>' : e(dinero($r['precio'], $r['moneda'])) ?></td><?php endif; ?>
       <td data-col="extra" class="num sutil"><?= $r['es_kit'] ? '—' : (int)$r['stock_min'] ?></td>
       <td data-col="stock" class="num"><?php if ($r['es_kit']): ?><span class="chip chip-mini">Kit</span><?php else: ?><span class="stock <?= $clase ?>" aria-label="Stock <?= $st ?>"><?= number_format($st) ?></span><?php endif; ?></td>
     </tr>
@@ -99,6 +102,8 @@ $paginas = max(1, (int)ceil($total / $por_pagina));
         tr.addEventListener('click', function (ev) { if (!ev.target.closest('a, button, input')) location.href = tr.dataset.href; });
       });
       history.replaceState(null, '', url);
+      // Excel y CSV descargan justo lo que se está viendo
+      doc.querySelectorAll('[data-exportar]').forEach(function (a, i) { document.querySelectorAll('[data-exportar]')[i].href = a.getAttribute('href'); });
     }).catch(function () {}).then(function () { if (n === pedido) document.getElementById('buscando').hidden = true; });
   }
   q.addEventListener('input', function () {

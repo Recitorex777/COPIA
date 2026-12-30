@@ -5,6 +5,7 @@
   <p>La primera fila debe tener los encabezados. La app reconoce estos nombres (en cualquier orden):</p>
   <ul>
     <li><strong>Marca</strong> · <strong>Modelo</strong> · <strong>SKU</strong> · <strong>UPC</strong> (o "Código de barras")</li>
+    <li><strong>Precio</strong> · <strong>Moneda</strong> (MXN o USD; sin ella se toma MXN) · <strong>Peso kg</strong> · <strong>Largo cm</strong> · <strong>Ancho cm</strong> · <strong>Alto cm</strong></li>
     <li><strong>Stock</strong> (o "Cantidad", "Unid", "Existencias") · <strong>Stock mínimo</strong> (o "Mínimo")</li>
   </ul>
   <p class="sutil">Si un SKU ya existe, se actualizan sus datos. Si falta el SKU, el UPC se usa como SKU. Un UPC de 11 dígitos recupera su cero inicial.</p>
@@ -36,6 +37,7 @@
     <div class="cifra"><span class="num"><?= $resultado['ajustes'] ?></span><span>stocks ajustados</span></div>
     <div class="cifra"><span class="num"><?= $resultado['omitidos'] ?></span><span>filas sin SKU ni UPC</span></div>
   </div>
+  <?php if ($resultado['sin_precio']): ?><p class="sutil"><?= $resultado['sin_precio'] ?> productos nuevos quedaron sin precio. <a href="?p=inventario&f=sin_precio">Ver cuáles</a></p><?php endif; ?>
   <?php if ($resultado['avisos']): ?>
     <h3>Revisar</h3>
     <ul class="sutil"><?php foreach ($resultado['avisos'] as $a): ?><li><?= e($a) ?></li><?php endforeach; ?></ul>

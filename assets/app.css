@@ -794,3 +794,31 @@ kbd { font: 500 .72rem var(--f-mono); padding: .05rem .35rem; border-radius: 5px
 .resultado { scroll-margin-bottom: calc(var(--tab-alto) + var(--seguro-abajo) + 16px); scroll-margin-top: 80px; }
 .modo-ayuda { align-items: flex-start; }
 .modo-ayuda::before { flex: none; margin-top: .5em; }
+
+/* ---------- Precios, envíos y verificación en 2 pasos ---------- */
+.form-4 { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.paquete-envio { display: grid; gap: .8rem; min-width: 0; }
+.datos { list-style: none; margin: 0; padding: 0; }
+.datos li { display: flex; justify-content: space-between; gap: 1rem; padding: .5rem 0; margin: 0; border-bottom: 1px solid var(--linea); font-size: .92rem; }
+.datos li:last-child { border-bottom: 0; }
+.datos strong { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
+.envios { margin-top: .4rem; }
+.bloque { display: block; }
+.form-grid > label, .paquete-envio > label { min-width: 0; } /* una zona de nombre largo no ensancha la página */
+#tarifas { scroll-margin-top: 5.5rem; } /* que el encabezado fijo no tape el título */
+#tarifas > .ayuda + .ayuda, #tarifas > .aviso { margin-top: .7rem; }
+.envios small { white-space: nowrap; }
+.envio-precio { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 .6rem; text-align: right; }
+.ayuda-error { color: var(--rojo); }
+.pasos-2p { margin: 0; padding-left: 1.2rem; display: grid; gap: .8rem; }
+.qr { width: fit-content; max-width: 100%; margin: .8rem auto; background: #fff; border-radius: 14px; padding: 4px; }
+.qr svg { display: block; max-width: 100%; height: auto; }
+.clave-2p { margin: .4rem 0 0; user-select: all; overflow-wrap: anywhere; }
+.codigo-2p { font-size: 1.4rem; letter-spacing: .12em; text-align: center; }
+.respaldos { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; text-align: center; font-size: 1.05rem; }
+.respaldos li { margin: 0; padding: .5rem 0; background: var(--superficie-2); border-radius: 10px; }
+@media (max-width: 720px) {
+  .tabla-lista td[data-col="precio"] { grid-column: 1; text-align: left; font-size: .86rem; }
+  #tarifas .tabla th, #tarifas .tabla td { padding-left: .6rem; padding-right: .6rem; }
+}
+@media print { .acceso .btn, .acceso-marca .marca-sello { display: none; } }

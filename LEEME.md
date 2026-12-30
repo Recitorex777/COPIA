@@ -9,6 +9,10 @@ App web para llevar el inventario de la bodega con lectores de código de barras
 - **Historial completo:** quién movió qué, cuándo y por qué. El stock nunca se edita a mano.
 - **Kits:** al vender un kit se descuenta cada pieza.
 - **Complementos sin UPC:** la app genera un código interno (XC0000123) y lo imprime en etiqueta.
+- **Precio** de cada producto en pesos o dólares, obligatorio al darlo de alta y editable a mano.
+- **Precios y envíos:** tipo de cambio manual, tarifas de paquetería y cálculo del envío por peso y medidas.
+- **Excel (.xlsx)** y CSV del inventario.
+- **Verificación en 2 pasos** para los administradores.
 - **Usuarios con roles:** administrador, compras, bodega y paquetería.
 
 Requisitos: PHP 8.1 o mayor y MySQL 8 o MariaDB 10.6. Funciona en el hosting de Hostinger que ya tienen.
@@ -26,9 +30,9 @@ Pónganla en un **subdominio propio**, por ejemplo `inventario.xtremechiwas.com`
 1. **Subdominio:** en hPanel → Dominios → Subdominios, creen `inventario`.
 2. **SSL:** en hPanel → Seguridad → SSL, actívenlo para el subdominio. Sin https la cámara no funciona.
 3. **Base de datos:** en hPanel → Bases de datos → MySQL, creen una base y un usuario con una contraseña larga. Anoten el nombre de la base, el usuario y la contraseña.
-4. **Crear las tablas:** abran phpMyAdmin, elijan la base, vayan a la pestaña **Importar** y suban `sql/schema.sql` (crea 11 tablas). Después importen `sql/proteccion-bitacora.sql`, que impide editar o borrar la bitácora. Si ese segundo archivo da el error 1419 (falta el privilegio SUPER), la app funciona igual pero sin ese candado: pidan a soporte de Hostinger que lo active.
+4. **Crear las tablas:** abran phpMyAdmin, elijan la base, vayan a la pestaña **Importar** y suban `sql/schema.sql` (crea 13 tablas). Después importen `sql/proteccion-bitacora.sql`, que impide editar o borrar la bitácora. Si ese segundo archivo da el error 1419 (falta el privilegio SUPER), la app funciona igual pero sin ese candado: pidan a soporte de Hostinger que lo active.
 5. **Subir los archivos:** suban todo el contenido de esta carpeta a la carpeta del subdominio (por ejemplo `public_html/inventario` o `domains/inventario.xtremechiwas.com/public_html`). Pueden usar el Administrador de archivos, FTP o Git.
-6. **Configuración:** copien `config.example.php` como `config.php` y llenen los datos de la base, la URL, el correo remitente y una `cron_llave` larga y aleatoria.
+6. **Configuración:** copien `config.example.php` como `config.php` y llenen los datos de la base, la URL, el correo remitente, una `cron_llave` y una `llave_2fa` largas y aleatorias (distintas entre sí). Guarden una copia de `llave_2fa` en un lugar seguro: sin ella nadie con 2 pasos puede entrar.
 7. **Correo de alertas:** en hPanel → Correos, creen `alertas@xtremechiwas.com`, que es el remitente de los avisos.
 8. **Cron de alertas:** en hPanel → Avanzado → Cron Jobs, agreguen una tarea cada hora (`0 * * * *`) con este comando:
    ```
@@ -36,7 +40,7 @@ Pónganla en un **subdominio propio**, por ejemplo `inventario.xtremechiwas.com`
    ```
    La ruta exacta aparece en el Administrador de archivos. Si su plan no permite correr PHP en el cron, usen la URL:
    `https://inventario.xtremechiwas.com/cron/alertas.php?llave=SU_CRON_LLAVE`
-9. **Primer administrador:** abran `https://inventario.xtremechiwas.com`. La primera vez la app pide crear el administrador.
+9. **Primer administrador:** abran `https://inventario.xtremechiwas.com`. La primera vez la app pide crear el administrador y, al entrar, enlazar su celular (ver Verificación en 2 pasos).
 10. **Usuarios:** creen uno por persona en Usuarios. Nunca compartan cuentas.
 
 ## 3. Pasar el inventario desde Google Sheets
@@ -65,11 +69,28 @@ Pónganla en un **subdominio propio**, por ejemplo `inventario.xtremechiwas.com`
 | Rol | Puede |
 |---|---|
 | Administrador | Todo: importar, usuarios, bitácora, deshacer cualquier movimiento, ajustes |
-| Compras | Ver, entradas, chequeo, crear y editar productos, alertas, mínimos sugeridos |
-| Bodega | Entradas, salidas, devoluciones, conteos, chequeo, ver alertas, deshacer lo propio (15 min) |
-| Paquetería | Ver productos y stock, salidas, chequeo, deshacer lo propio (15 min). No exporta ni ve movimientos |
+| Compras | Ver, entradas, chequeo, crear y editar productos, precios y envíos, alertas, mínimos sugeridos |
+| Bodega | Entradas, salidas, devoluciones, conteos, chequeo, ver alertas, deshacer lo propio (15 min). No ve precios |
+| Paquetería | Ver productos y stock, salidas, chequeo, deshacer lo propio (15 min). No exporta ni ve movimientos ni precios |
 
 Para cambiar permisos, editen solo la lista `PERMISOS` en `app/permisos.php`.
+
+### Precios y envíos
+
+- **Tipo de cambio:** se escribe a mano en Más → Precios y envíos y no cambia hasta que alguien lo actualiza. Queda anotado quién y cuándo. Un precio en dólares se guarda en dólares; su equivalente en pesos se calcula con ese tipo de cambio.
+- **Costo de envío:** cada producto puede llevar el peso y las medidas del paquete ya empacado. Se cobra el mayor entre el peso real y el volumétrico (largo × ancho × alto en cm ÷ 5,000; el divisor se puede cambiar). Con ese peso la app busca en las tarifas **al público** que ustedes capturan por paquetería y les baja un 10% (el porcentaje se cambia en la misma página). El envío se calcula al instante mientras se escriben el peso y las medidas. Las tarifas empiezan vacías: captura el total con IVA y combustible.
+- **Zonas de destino:** si el precio cambia según a dónde se envía, cada tarifa lleva una zona con el nombre que ustedes quieran (usen el mismo en todas las paqueterías para compararlas). Las tarifas sin zona valen para los destinos que no tengan la suya: por ejemplo, DHL sin zona para todo el país y DHL «Zona extendida» aparte. Al calcular se elige a dónde va, u «Otro destino» para usar las tarifas sin zona. La **zona habitual** sale elegida y es la que usa el Excel; si se queda sin tarifas, la app avisa cuál toma su lugar.
+- **Excel:** el botón del inventario descarga lo que se está viendo, con sus filtros. A quien no ve precios le salen sin precios.
+
+### Verificación en 2 pasos
+
+- Es obligatoria para el rol Administrador. Al entrar la primera vez se escanea un QR con Contraseñas (iPhone), Google Authenticator o Microsoft Authenticator. Después, cada entrada pide la contraseña y el código de 6 dígitos. Funciona sin internet, pero el reloj del servidor y el del celular deben estar en hora.
+- Se entregan 10 **códigos de respaldo** de un solo uso para cuando no se tenga el celular. En Mi cuenta se enlaza otro celular o se crean códigos nuevos.
+- **Si alguien pierde el celular y los códigos,** otro administrador lo restablece en Usuarios. Tengan al menos dos administradores. Si no hay otro, corran esto en phpMyAdmin con su usuario; al entrar volverá a enlazar el celular:
+  ```sql
+  UPDATE usuarios SET totp_secreto = NULL, sesion = sesion + 1 WHERE usuario = 'SU_USUARIO';
+  ```
+- 8 códigos incorrectos bloquean 15 minutos. No cambien `llave_2fa`: si se cambia, los administradores ya enlazados no pueden entrar hasta regresar la anterior o restablecerlos con la consulta de arriba.
 
 ### Bitácora y acceso
 
@@ -77,6 +98,8 @@ Para cambiar permisos, editen solo la lista `PERMISOS` en `app/permisos.php`.
 - **Bloqueo:** 8 contraseñas incorrectas de una persona la bloquean 15 minutos, sin afectar a los demás de la misma conexión.
 - **Cambiar una contraseña** o desactivar a alguien cierra sus sesiones abiertas.
 - **Si ya tenían la base creada** antes de la bitácora, respáldenla e importen una sola vez `sql/migraciones/001-bitacora-y-sesiones.sql` y luego `sql/proteccion-bitacora.sql`. Las instalaciones nuevas no lo necesitan.
+- **Si la base es anterior a los precios y los 2 pasos,** respáldenla, importen una sola vez `sql/migraciones/002-precios-envios-y-2-pasos.sql` y agreguen `llave_2fa` a `config.php`. Luego sigan con el punto de abajo.
+- **Si la base ya tiene precios pero no zonas de envío,** respáldenla e importen una sola vez `sql/migraciones/003-zonas-de-envio.sql` antes de subir los archivos nuevos.
 
 ## 6. Para que siga funcionando a futuro
 
@@ -110,6 +133,9 @@ app/                   Lógica (no accesible desde internet)
   permisos.php         Roles y permisos
   acceso.php           Límite de intentos y reglas de contraseñas
   bitacora.php         Registro de cambios
+  dos_pasos.php        Verificación en 2 pasos
+  envios.php           Tipo de cambio, peso volumétrico y tarifas
+  excel.php            Archivo .xlsx sin librerías
   views/               Pantallas
 assets/                Estilos, scripts y lectores de código (ZXing, JsBarcode)
 cron/alertas.php       Revisión de alertas cada hora

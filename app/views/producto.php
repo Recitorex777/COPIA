@@ -17,6 +17,18 @@
       <label>Stock inicial <input name="stock_inicial" type="number" min="0" max="9999" value="<?= $val('stock_inicial', '0') ?>"></label>
       <label>Stock mínimo <input name="stock_min" type="number" min="0" value="<?= $val('stock_min', '0') ?>"></label>
     </div>
+    <?php if (puede('precios')): ?>
+    <div class="form-grid form-2">
+          <label>Precio <input name="precio" inputmode="decimal" autocomplete="off" placeholder="0.00" value="<?= $val('precio') ?>" required></label>
+          <label>Moneda <select name="moneda"><?php foreach (MONEDAS as $k => $t): ?><option value="<?= $k ?>" <?= ($v['moneda'] ?? 'MXN') === $k ? 'selected' : '' ?>><?= $t ?></option><?php endforeach; ?></select></label>
+        </div>
+    <?php endif; ?>
+    <fieldset class="paquete-envio">
+      <legend>Paquete para envío <span class="sutil">(opcional)</span></legend>
+      <p class="ayuda">Pesa y mide el producto ya empacado. Con eso se calcula el envío.</p>
+      <?php (function () use ($v) { $val = fn($k) => $v[$k] ?? ''; $bloqueado = false; require __DIR__ . '/_paquete.php'; })(); ?>
+      <div data-envio aria-live="polite"><p class="ayuda"><?= FALTA_PAQUETE ?></p></div>
+    </fieldset>
     <label class="check"><input type="checkbox" name="es_kit" id="es-kit-nuevo" <?= isset($v['es_kit']) ? 'checked' : '' ?>> Es un kit: se vende junto y al sacarlo se descuenta cada pieza</label>
     <p class="ayuda" id="kit-ayuda" hidden>Un kit no tiene stock propio: el stock inicial no aplica. Después de crearlo agrega sus piezas.</p>
     <script nonce="<?= nonce() ?>">
@@ -67,14 +79,29 @@ $tono = $st <= 0 ? 'rojo' : ((int)$p['stock_min'] > 0 && $st <= (int)$p['stock_m
     <form method="post" class="form-grid">
       <?= campo_csrf() ?>
       <input type="hidden" name="accion" value="guardar">
+      <?php $f = valores_producto($p); // si un guardado falló, los campos traen lo que se había escrito
+      if ($editar): ?><input type="hidden" name="original" value="<?= e(original_producto($p)) ?>"><?php endif;
+      $f = $viejo + $f; ?>
       <div class="form-grid form-2">
-        <label>Marca <input name="marca" value="<?= e($p['marca']) ?>" <?= $editar ? '' : 'disabled' ?>></label>
-        <label>Modelo <input name="modelo" value="<?= e($p['modelo']) ?>" <?= $editar ? '' : 'disabled' ?>></label>
-        <label>SKU <input name="sku" value="<?= e($p['sku']) ?>" class="mono" <?= $editar ? '' : 'disabled' ?>></label>
-        <label>Stock mínimo <input name="stock_min" type="number" min="0" value="<?= (int)$p['stock_min'] ?>" <?= $editar ? '' : 'disabled' ?>></label>
+        <label>Marca <input name="marca" value="<?= e($f['marca']) ?>" <?= $editar ? '' : 'disabled' ?>></label>
+        <label>Modelo <input name="modelo" value="<?= e($f['modelo']) ?>" <?= $editar ? '' : 'disabled' ?>></label>
+        <label>SKU <input name="sku" value="<?= e($f['sku']) ?>" class="mono" <?= $editar ? '' : 'disabled' ?>></label>
+        <label>Stock mínimo <input name="stock_min" type="number" min="0" value="<?= e($f['stock_min']) ?>" <?= $editar ? '' : 'disabled' ?>></label>
       </div>
-      <label class="check"><input type="checkbox" name="es_kit" <?= $p['es_kit'] ? 'checked' : '' ?> <?= $editar ? '' : 'disabled' ?>> Es un kit</label>
-      <?php if ($editar): ?><div><button class="btn btn-primario">Guardar cambios</button></div><?php endif; ?>
+      <?php if (puede('precios')): $m = en_monedas($p['precio'], $p['moneda']); $otra = $p['moneda'] === 'USD' ? 'MXN' : 'USD'; ?>
+        <div class="form-grid form-2">
+          <label>Precio <input name="precio" inputmode="decimal" autocomplete="off" placeholder="0.00" value="<?= e($f['precio']) ?>"<?= $p['precio'] !== null ? ' required' : '' ?>></label>
+          <label>Moneda <select name="moneda"><?php foreach (MONEDAS as $k => $t): ?><option value="<?= $k ?>" <?= $f['moneda'] === $k ? 'selected' : '' ?>><?= $t ?></option><?php endforeach; ?></select></label>
+        </div>
+        <p class="ayuda"><?php if ($p['precio'] === null): ?>Este producto todavía no tiene precio.<?php elseif ($m[$otra] !== null): ?>Equivale a <strong><?= e(dinero($m[$otra], $otra)) ?></strong> con el dólar a <?= e(sin_ceros(number_format(tipo_cambio(), 4))) ?> (<?= e(fecha_corta(ajuste_app('tipo_cambio_fecha'))) ?>).<?php else: ?>Falta capturar el <a href="?p=precios">tipo de cambio</a> para verlo en <?= $otra === 'USD' ? 'dólares' : 'pesos' ?>.<?php endif; ?></p>
+      <?php endif; ?>
+      <fieldset class="paquete-envio">
+        <legend>Paquete para envío</legend>
+        <?php (function () use ($f, $editar) { $val = fn($k) => $f[$k]; $bloqueado = !$editar; require __DIR__ . '/_paquete.php'; })(); ?>
+        <div<?= $editar ? ' data-envio' : '' ?> aria-live="polite"><?php if (!$viejo && ($w = peso_envio($p))): require __DIR__ . '/_costos.php'; else: ?><p class="ayuda"><?= FALTA_PAQUETE ?></p><?php endif; ?></div>
+      </fieldset>
+      <label class="check"><input type="checkbox" name="es_kit" <?= $f['es_kit'] ? 'checked' : '' ?> <?= $editar ? '' : 'disabled' ?>> Es un kit</label>
+      <?php if ($editar): ?><div><button class="btn btn-primario" data-ocupado="Guardando…">Guardar cambios</button></div><?php endif; ?>
     </form>
   </section>
 

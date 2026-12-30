@@ -28,7 +28,7 @@ if ($metodo === 'POST') validar_csrf();
 // Primera vez: si no hay usuarios, se crea el administrador.
 if ((int)valor('SELECT COUNT(*) FROM usuarios') === 0 && $p !== 'primer_admin') redirigir('?p=primer_admin');
 
-$publicas = ['login', 'primer_admin'];
+$publicas = ['login', 'verificar', 'primer_admin'];
 if (!in_array($p, $publicas, true) && !usuario()) redirigir('?p=login');
 
 require APP_DIR . '/controladores.php';

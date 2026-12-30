@@ -38,7 +38,7 @@ function fecha_get(string $clave, string $defecto): string
 function fila_csv($archivo, array $celdas): void
 {
     $celdas = array_map(fn($c) => is_string($c) && !is_numeric($c) && preg_match('/^[=+\-@\t\r]/', $c) ? "'" . $c : $c, $celdas);
-    fputcsv($archivo, $celdas, ',', '"', '\\');
+    if (fputcsv($archivo, $celdas, ',', '"', '\\') === false) throw new RuntimeException('Se acabó el espacio temporal del servidor al crear el CSV.');
 }
 
 function redirigir(string $url): void
@@ -159,6 +159,7 @@ function icono(string $n, string $clase = 'ico'): string
         'escanear' => '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10.5 8v8M14 8v8M17 8v8"/>',
         'inventario' => '<path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
         'alertas' => '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+        'precios' => '<path d="M12.6 3H20a1 1 0 0 1 1 1v7.4a2 2 0 0 1-.6 1.4l-8 8a2 2 0 0 1-2.8 0l-6.4-6.4a2 2 0 0 1 0-2.8l8-8a2 2 0 0 1 1.4-.6Z"/><circle cx="16" cy="8" r="1.6"/>',
         'sugeridos' => '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
         'historial' => '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
         'importar' => '<path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>',

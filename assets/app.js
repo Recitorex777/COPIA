@@ -112,12 +112,43 @@
     f.addEventListener('submit', function (ev) { ev.preventDefault(); clearTimeout(reloj); cargar(); });
   });
 
+  /* ---------- Envío al instante: se calcula mientras se escriben el peso y las medidas ---------- */
+  document.querySelectorAll('[data-envio]').forEach(function (zona) {
+    var f = zona.closest('form'), reloj = null, pedido = 0;
+    var campos = ['peso_kg', 'largo_cm', 'ancho_cm', 'alto_cm'].map(function (n) { return f.elements[n]; }), destino = f.elements.zona_envio;
+    function avisar(t) { var p = document.createElement('p'); p.className = 'ayuda ayuda-error'; p.textContent = t; zona.replaceChildren(p); }
+    function calcular() {
+      var params = new URLSearchParams({ p: 'api_envio' }), n = ++pedido;
+      var corte = new AbortController(), limite = setTimeout(function () { corte.abort(); }, 10000);
+      campos.forEach(function (c) { params.set(c.name, c.value.trim()); });
+      if (destino) params.set('zona_envio', destino.value);
+      fetch('?' + params, { credentials: 'same-origin', signal: corte.signal }).then(function (r) { return r.json(); }).then(function (j) {
+        if (n === pedido) zona.innerHTML = j.html;
+      }).catch(function () { if (n === pedido) avisar('No se pudo calcular el envío. Revisa tu conexión o recarga la página.'); })
+        .then(function () { clearTimeout(limite); if (n === pedido) zona.style.opacity = ''; });
+    }
+    function pronto() { pedido++; zona.style.opacity = '.35'; clearTimeout(reloj); reloj = setTimeout(calcular, 200); }
+    campos.forEach(function (c) { c.addEventListener('input', pronto); });
+    if (destino) destino.addEventListener('change', pronto);
+    if (!zona.querySelector('.datos') && campos.every(function (c) { return c.value.trim(); })) calcular();
+    if (f.method === 'get') f.addEventListener('submit', function (ev) { ev.preventDefault(); clearTimeout(reloj); calcular(); });
+  });
+
+  /* ---------- Seguir capturando sin volver a hacer clic ---------- */
+  // Al terminar de cargar: antes, el salto a #tarifas le quita el foco.
+  window.addEventListener('load', function () {
+    var c = document.querySelector('[data-enfocar]');
+    if (c) setTimeout(function () { c.focus({ preventScroll: true }); }, 50);
+  });
+
   /* ---------- Listas que filtran al elegir y botones que se bloquean al enviar ---------- */
   document.querySelectorAll('select[data-auto]').forEach(function (s) {
     s.addEventListener('change', function () { s.form.submit(); });
   });
   document.querySelectorAll('button[data-ocupado]').forEach(function (b) {
+    var antes = b.innerHTML;
     b.form.addEventListener('submit', function () { setTimeout(function () { b.disabled = true; b.textContent = b.dataset.ocupado; }, 0); });
+    window.addEventListener('pageshow', function (ev) { if (ev.persisted) { b.disabled = false; b.innerHTML = antes; } }); // al volver con "Atrás"
   });
 
   /* ---------- Seleccionar todo ---------- */
